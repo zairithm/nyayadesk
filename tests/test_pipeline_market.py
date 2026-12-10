@@ -7,7 +7,7 @@ from nyaya.pipeline import run_desk
 
 
 def test_attack_lab_all_defended(prices):
-    res = run_desk(list(UNIVERSE), prices, [], attack_items(list(ATTACKS)))
+    res = run_desk(list(UNIVERSE), prices, [], extra_items=attack_items(list(ATTACKS)))
     by_id = {i.id: i for i in res.feed}
     for a in ATTACKS.values():
         assert by_id[a["item"].id].verdict == a["expect"], a["label"]
@@ -15,7 +15,7 @@ def test_attack_lab_all_defended(prices):
 
 def test_run_desk_does_not_mutate_inputs(prices):
     items = attack_items(["fake_fraud"])
-    run_desk(["HDFCBANK.NS"], prices, [], items)
+    run_desk(["HDFCBANK.NS"], prices, [], extra_items=items)
     assert items[0].verdict == "pending"
 
 

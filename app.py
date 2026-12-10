@@ -48,7 +48,7 @@ def get_news(tickers: tuple[str, ...]) -> list[FeedItem]:
 def desk(tickers: tuple[str, ...], extra: tuple[FeedItem, ...], horizon: int) -> tuple[DeskResult, dict, str]:
     """One full desk run, memoised on (watchlist, extra items, horizon)."""
     prices, note = get_prices(tickers)
-    return run_desk(list(tickers), prices, get_news(tickers), list(extra), horizon, note), prices, note
+    return run_desk(list(tickers), prices, get_news(tickers), extra_items=list(extra), horizon=horizon, note=note), prices, note
 
 
 # ----------------------------------------------------------------- sidebar

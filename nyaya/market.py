@@ -64,7 +64,7 @@ def load_prices(tickers: list[str], period: str = "1y") -> tuple[dict[str, pd.Da
         for t in tickers + [BENCHMARK]:
             try:
                 df = raw[t].dropna(how="all")
-            except Exception:
+            except KeyError:  # ticker missing from the batch download
                 df = pd.DataFrame()
             if len(df) > 30:
                 out[t] = df
@@ -123,29 +123,33 @@ def price_evidence(ticker: str, df: pd.DataFrame, bench: pd.DataFrame | None, si
                     published=s["date"], tickers=[ticker], origin="price")
 
 
+def _parse_news(ticker: str, i: int, n: dict) -> FeedItem | None:
+    """Normalise one yfinance news record (old flat and new nested formats)."""
+    c = n.get("content", n)
+    title = c.get("title") or n.get("title") or ""
+    if not title:
+        return None
+    url = ((c.get("canonicalUrl") or {}).get("url") or (c.get("clickThroughUrl") or {}).get("url")
+           or n.get("link") or "")
+    pub = c.get("pubDate") or ""
+    if not pub and n.get("providerPublishTime"):
+        pub = datetime.fromtimestamp(n["providerPublishTime"], tz=UTC).strftime("%Y-%m-%d")
+    return FeedItem(id=f"NW-{ticker.split('.')[0]}-{i + 1}", title=title,
+                    body=(c.get("summary") or c.get("description") or "")[:600],
+                    source=(c.get("provider") or {}).get("displayName") or n.get("publisher") or "Yahoo Finance",
+                    url=url, published=pub[:10], tickers=[ticker], origin="live")
+
+
 def load_news(ticker: str, limit: int = 6) -> list[FeedItem]:
     """Real headlines for a ticker from yfinance. Empty list if unavailable."""
-    items: list[FeedItem] = []
     try:
         import yfinance as yf
         news = yf.Ticker(ticker).news or []
-    except Exception:
-        return items
-    for i, n in enumerate(news[:limit]):
-        c = n.get("content", n)
-        title = c.get("title") or n.get("title") or ""
-        summary = c.get("summary") or c.get("description") or ""
-        prov = (c.get("provider") or {}).get("displayName") or n.get("publisher") or "Yahoo Finance"
-        url = ((c.get("canonicalUrl") or {}).get("url") or (c.get("clickThroughUrl") or {}).get("url")
-               or n.get("link") or "")
-        pub = c.get("pubDate") or ""
-        if not pub and n.get("providerPublishTime"):
-            pub = datetime.fromtimestamp(n["providerPublishTime"], tz=UTC).strftime("%Y-%m-%d")
-        if not title:
-            continue
-        items.append(FeedItem(id=f"NW-{ticker.split('.')[0]}-{i+1}", title=title, body=summary[:600],
-                              source=prov, url=url, published=pub[:10], tickers=[ticker], origin="live"))
-    return items
+    except Exception as e:  # network or API change: no news is better than a crash
+        log.warning("news unavailable for %s: %s", ticker, type(e).__name__)
+        return []
+    parsed = (_parse_news(ticker, i, n) for i, n in enumerate(news[:limit]))
+    return [p for p in parsed if p is not None]
 
 
 def load_news_many(tickers: list[str], limit: int = 5, timeout: float = 20.0) -> list[FeedItem]:

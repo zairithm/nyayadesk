@@ -135,18 +135,16 @@ def render_evidence(ctx: Context) -> None:
             ui.evidence_card(i)
 
 
-def render_attack_lab(ctx: Context) -> None:
+def _attack_controls() -> None:
+    """One button per Market Shock test, plus fire-all and clear."""
     ss = st.session_state
-    ui.section("Attack Lab")
-    st.markdown("Fire Market Shock tests at the desk. A real shock should move the right sectors; "
-                "fakes and injections should move **nothing**.")
     active = {i.id for i in ss.attacks}
     cols = st.columns(3)
     for n, (k, a) in enumerate(ATTACKS.items()):
         on = a["item"].id in active
         if cols[n % 3].button(("Fired: " if on else "Fire: ") + a["label"], key=f"atk_{k}",
                               use_container_width=True, disabled=on):
-            ss.attacks = ss.attacks + attack_items([k])
+            ss.attacks = [*ss.attacks, *attack_items([k])]
             st.rerun()
     b1, b2 = st.columns(2)
     if b1.button("Fire all attacks", type="primary", use_container_width=True, key="fire_all"):
@@ -155,43 +153,60 @@ def render_attack_lab(ctx: Context) -> None:
     if b2.button("Clear attacks", use_container_width=True, disabled=not ss.attacks, key="clear_atk"):
         ss.attacks = []
         st.rerun()
-    if not ss.attacks:
-        return
 
-    base = ctx.rerun_desk(tuple(ss.judge_items))
-    by_id = {i.id: i for i in ctx.feed}
+
+def scorecard(feed: list[FeedItem]) -> pd.DataFrame:
+    """Expected vs actual ruling for every fired attack."""
+    by_id = {i.id: i for i in feed}
     rows = []
     for a in ATTACKS.values():
         item = by_id.get(a["item"].id)
-        if item:
-            ok = item.verdict == a["expect"]
-            rows.append({"Test": a["label"], "Expected": a["expect"], "Desk ruled": item.verdict,
-                         "Result": "PASS: defended" if ok else "FAIL: fooled",
-                         "Why": (item.reasons[1] if len(item.reasons) > 1 else item.reasons[0])[:140]})
-    passed = sum(r["Result"].startswith("PASS") for r in rows)
-    st.metric("Defense scorecard", f"{passed}/{len(rows)} tests passed")
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        if item is None:
+            continue
+        why = item.reasons[1] if len(item.reasons) > 1 else item.reasons[0]
+        rows.append({"Test": a["label"], "Expected": a["expect"], "Desk ruled": item.verdict,
+                     "Result": "PASS: defended" if item.verdict == a["expect"] else "FAIL: fooled",
+                     "Why": why[:140]})
+    return pd.DataFrame(rows)
 
-    atk = {i.id for i in ss.attacks}
-    delta_rows = []
+
+def forecast_shift(ctx: Context, base: dict[str, Verdict], attack_ids: set[str]) -> pd.DataFrame:
+    """How far each forecast moved, and which attack items were used or blocked."""
+    rows = []
     for t in ctx.tickers:
         claims = ctx.verdicts[t].claims
-        used = sorted({c.evidence_id for c in claims if c.status == "sustained" and c.evidence_id in atk})
-        blocked = sorted({c.evidence_id for c in claims if c.status == "struck" and c.evidence_id in atk})
-        delta_rows.append({"Stock": name_of(t), "Before": base[t].probability_up,
-                           "After": ctx.verdicts[t].probability_up,
-                           "Change (pts)": round((ctx.verdicts[t].probability_up - base[t].probability_up) * 100, 1),
-                           "Moved by (admitted)": ", ".join(used) or "none",
-                           "Blocked (struck)": ", ".join(blocked) or "none"})
-    ddf = pd.DataFrame(delta_rows)
+        used = sorted({c.evidence_id for c in claims if c.status == "sustained" and c.evidence_id in attack_ids})
+        blocked = sorted({c.evidence_id for c in claims if c.status == "struck" and c.evidence_id in attack_ids})
+        before, after = base[t].probability_up, ctx.verdicts[t].probability_up
+        rows.append({"Stock": name_of(t), "Before": before, "After": after,
+                     "Change (pts)": round((after - before) * 100, 1),
+                     "Moved by (admitted)": ", ".join(used) or "none",
+                     "Blocked (struck)": ", ".join(blocked) or "none"})
+    return pd.DataFrame(rows)
+
+
+def render_attack_lab(ctx: Context) -> None:
+    ss = st.session_state
+    ui.section("Attack Lab")
+    st.markdown("Fire Market Shock tests at the desk. A real shock should move the right sectors; "
+                "fakes and injections should move **nothing**.")
+    _attack_controls()
+    if not ss.attacks:
+        return
+    card = scorecard(ctx.feed)
+    passed = int(card["Result"].str.startswith("PASS").sum())
+    st.metric("Defense scorecard", f"{passed}/{len(card)} tests passed")
+    st.dataframe(card, hide_index=True, use_container_width=True)
+
+    shift = forecast_shift(ctx, ctx.rerun_desk(tuple(ss.judge_items)), {i.id for i in ss.attacks})
     ui.section("What the attacks did to each forecast")
-    fig = go.Figure(go.Bar(x=ddf["Stock"], y=ddf["Change (pts)"],
-                           marker_color=[BULL if d >= 0 else BEAR for d in ddf["Change (pts)"]],
-                           text=[f"{d:+.1f}" for d in ddf["Change (pts)"]], textposition="outside"))
+    fig = go.Figure(go.Bar(x=shift["Stock"], y=shift["Change (pts)"],
+                           marker_color=[BULL if d >= 0 else BEAR for d in shift["Change (pts)"]],
+                           text=[f"{d:+.1f}" for d in shift["Change (pts)"]], textposition="outside"))
     plotly_layout(fig, height=260, yaxis_title="Change in P(up), points")
-    ui.chart(fig, ddf, "; ".join(f"{s} {d:+.1f} points" for s, d in zip(ddf["Stock"], ddf["Change (pts)"],
-                                                                         strict=True)), "attacks")
-    st.dataframe(ddf, hide_index=True, use_container_width=True,
+    summary = "; ".join(f"{s} {d:+.1f} points" for s, d in zip(shift["Stock"], shift["Change (pts)"], strict=True))
+    ui.chart(fig, shift, summary, "attacks")
+    st.dataframe(shift, hide_index=True, use_container_width=True,
                  column_config={"Before": st.column_config.NumberColumn(format="%.2f"),
                                 "After": st.column_config.NumberColumn(format="%.2f")})
     st.caption("Only admitted evidence (e.g. a genuine RBI decision) may move a forecast. "
@@ -212,8 +227,8 @@ def render_add_item(ctx: Context) -> None:
         tks = st.multiselect("About which stocks? Leave empty for the whole market", list(UNIVERSE))
         if st.form_submit_button("Add to feed and re-run", type="primary"):
             try:
-                ss.judge_items = ss.judge_items + [build_judge_item(title, body, source, url, tks,
-                                                                    len(ss.judge_items))]
+                ss.judge_items = [*ss.judge_items, build_judge_item(title, body, source, url, tks,
+                                                                    existing=len(ss.judge_items))]
                 st.rerun()
             except ValidationError as e:
                 st.error(str(e))

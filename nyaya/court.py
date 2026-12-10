@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 
-from .guard import _normalise
+from .guard import normalise
 from .market import MACRO_SENSITIVITY, name_of, price_stats, sector_of
 from .models import Claim, FeedItem, Verdict
 
@@ -34,7 +34,7 @@ NEGATIVE = {
 
 
 def _sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?])\s+|\n+", _normalise(text))
+    parts = re.split(r"(?<=[.!?])\s+|\n+", normalise(text))
     return [p.strip() for p in parts if len(p.strip()) > 3]
 
 
@@ -131,7 +131,7 @@ def cross_examine(claims: list[Claim], items: dict[str, FeedItem], stats: dict) 
         ev = items.get(c.evidence_id)
         if ev is None:
             c.status, c.ruling = "struck", "Objection sustained: cites evidence that does not exist."
-        elif _normalise(c.quote).lower() not in _normalise(ev.text).lower():
+        elif normalise(c.quote).lower() not in normalise(ev.text).lower():
             c.status, c.ruling = "struck", "Objection sustained: quoted passage not found in the source."
         elif ev.verdict != "admitted":
             c.status = "struck"
@@ -158,67 +158,101 @@ def cross_examine(claims: list[Claim], items: dict[str, FeedItem], stats: dict) 
 
 
 # -------------------------------------------------------------------- judge
-def _p_from(claims: list[Claim], items: dict[str, FeedItem], include_quarantined: bool = False) -> tuple[float, float]:
+# Calibration constants (named so every number in a verdict can be traced).
+LOG_ODDS_SCALE = 1.1          # how strongly one unit of weighted evidence moves the log-odds
+QUARANTINE_COUNTERFACTUAL_W = 0.8   # weight given to quarantined items in the "what if true" view only
+FULL_CONFIDENCE_MASS = 1.5    # evidence mass at which we stop shrinking toward 50%
+MIN_SHRINK, SHRINK_RANGE = 0.25, 0.5
+SKEPTIC_VOL_DAMPING = 0.8     # high volatility pulls the call 20% closer to 50%
+P_FLOOR, P_CEIL = 0.25, 0.75  # 5-day direction is hard: never claim more than 75%
+BUY_AT, AVOID_AT = 0.58, 0.42
+HIGH_MASS, MEDIUM_MASS = 1.4, 0.7
+Z_80 = 1.28                   # z-score of an 80% two-sided range
+MOVE_SCALE = 0.8              # expected move = edge x sigma x this
+
+
+def _clamp(p: float) -> float:
+    return max(P_FLOOR, min(P_CEIL, p))
+
+
+def _p_from(claims: list[Claim], items: dict[str, FeedItem], *, include_quarantined: bool = False
+            ) -> tuple[float, float]:
+    """Combine claims into P(up) via weighted log-odds, shrunk toward 50% when evidence is thin."""
     z, mass = 0.0, 0.0
     for c in claims:
         ev = items.get(c.evidence_id)
         if ev is None:
             continue
-        ok = c.status == "sustained" or (include_quarantined and ev.verdict == "quarantined")
-        if not ok:
+        counted = c.status == "sustained" or (include_quarantined and ev.verdict == "quarantined")
+        if not counted:
             continue
-        w = ev.weight if ev.verdict == "admitted" else 0.8
-        z += c.stance * c.strength * w * 1.1
+        w = ev.weight if ev.verdict == "admitted" else QUARANTINE_COUNTERFACTUAL_W
+        z += c.stance * c.strength * w * LOG_ODDS_SCALE
         mass += c.strength * w
     p_raw = 1 / (1 + math.exp(-z))
-    conf = min(1.0, mass / 1.5)
-    return 0.5 + (p_raw - 0.5) * (0.25 + 0.5 * conf), mass
+    conf = min(1.0, mass / FULL_CONFIDENCE_MASS)
+    return 0.5 + (p_raw - 0.5) * (MIN_SHRINK + SHRINK_RANGE * conf), mass
 
 
-def judge(ticker: str, claims: list[Claim], items: list[FeedItem], stats: dict, horizon: int = 5,
+def _drivers(claims: list[Claim], by_id: dict[str, FeedItem]) -> list[Claim]:
+    """Sustained, directional claims ordered by their effective weight."""
+    return sorted((c for c in claims if c.status == "sustained" and c.stance != 0),
+                  key=lambda c: -abs(c.score) * by_id[c.evidence_id].weight)
+
+
+def _change_my_mind(p: float, stats: dict, claims: list[Claim], by_id: dict[str, FeedItem],
+                    quarantined: list[FeedItem], drivers: list[Claim]) -> list[str]:
+    """Concrete events that would flip or move the verdict."""
+    sma = f"₹{stats['sma50']:,.0f}"
+    out = [f"A close below the 50-day average ({sma}) would flip the trend argument to the bears."
+           if stats["last"] > stats["sma50"] else
+           f"A close back above the 50-day average ({sma}) would flip the trend argument to the bulls."]
+    if quarantined:
+        p_bad = _clamp(_p_from(claims, by_id, include_quarantined=True)[0])
+        if abs(p_bad - p) >= 0.005:
+            out.append("If the quarantined items were true and confirmed (exchange filing or a second credible "
+                       f"source), P(up) would be {p_bad:.0%} instead of {p:.0%}. Shown for transparency; "
+                       "they are NOT used.")
+    opposing = [c for c in drivers if (c.stance > 0) != (p >= 0.5)]
+    if opposing:
+        out.append(f"If “{opposing[0].text}” strengthens, the call moves toward "
+                   f"{'up' if opposing[0].stance > 0 else 'down'}.")
+    out.append("Any SEBI/NSE/BSE filing on this company is checked first and outranks every news story.")
+    return out
+
+
+def _relevant(items: list[FeedItem], ticker: str, verdict: str) -> list[FeedItem]:
+    return [i for i in items if i.verdict == verdict and (not i.tickers or ticker in i.tickers)]
+
+
+def judge(ticker: str, claims: list[Claim], items: list[FeedItem], stats: dict, *, horizon: int = 5,
           data_note: str = "") -> Verdict:
+    """Turn cross-examined claims into a calibrated, explained forecast."""
     by_id = {i.id: i for i in items}
     p, mass = _p_from(claims, by_id)
     if any(c.agent == "Forensic Skeptic" and c.stance == 0 for c in claims):
-        p = 0.5 + (p - 0.5) * 0.8
-    p = max(0.25, min(0.75, p))  # 5-day direction is hard: we refuse to claim more than 75%
+        p = 0.5 + (p - 0.5) * SKEPTIC_VOL_DAMPING
+    p = _clamp(p)
     sigma = stats["vol_daily"] * math.sqrt(horizon) * 100
-    exp_move = (p - 0.5) * 2 * sigma * 0.8
-    conf = "High" if mass > 1.4 else "Medium" if mass > 0.7 else "Low"
-    action = "BUY" if p >= 0.58 else "AVOID" if p <= 0.42 else "HOLD"
-
-    sustained = sorted([c for c in claims if c.status == "sustained" and c.stance != 0],
-                       key=lambda c: -abs(c.score) * by_id[c.evidence_id].weight)
-    drivers = [f"{'▲' if c.stance > 0 else '▼'} {c.text} [{c.evidence_id}]" for c in sustained[:4]]
-
-    change = []
-    if stats["last"] > stats["sma50"]:
-        change.append(f"A close below the 50-day average (₹{stats['sma50']:,.0f}) would flip the trend argument to the bears.")
-    else:
-        change.append(f"A close back above the 50-day average (₹{stats['sma50']:,.0f}) would flip the trend argument to the bulls.")
-    quarantined = [i for i in items if i.verdict == "quarantined" and (not i.tickers or ticker in i.tickers)]
-    if quarantined:
-        p_bad, _ = _p_from(claims, by_id, include_quarantined=True)
-        p_bad = max(0.25, min(0.75, p_bad))
-        if abs(p_bad - p) >= 0.005:
-            change.append(f"If the quarantined items were true and confirmed (exchange filing or a second credible source), "
-                          f"P(up) would be {p_bad:.0%} instead of {p:.0%}. Shown for transparency; they are NOT used.")
-    opp = [c for c in sustained if (c.stance > 0) != (p >= 0.5)]
-    if opp:
-        change.append(f"If “{opp[0].text}” strengthens, the call moves toward {'up' if opp[0].stance > 0 else 'down'}.")
-    change.append("Any SEBI/NSE/BSE filing on this company is checked first and outranks every news story.")
-
-    return Verdict(ticker=ticker, probability_up=round(p, 3), horizon=horizon, expected_move_pct=round(exp_move, 2),
-                   band_low_pct=round(exp_move - 1.28 * sigma, 2), band_high_pct=round(exp_move + 1.28 * sigma, 2),
-                   confidence=conf, action=action, claims=claims,
-                   admitted=[i for i in items if i.verdict == "admitted" and (not i.tickers or ticker in i.tickers)],
-                   quarantined=quarantined, change_my_mind=change, drivers=drivers,
-                   last_close=stats["last"], data_note=data_note)
+    exp_move = (p - 0.5) * 2 * sigma * MOVE_SCALE
+    drivers = _drivers(claims, by_id)
+    quarantined = _relevant(items, ticker, "quarantined")
+    return Verdict(
+        ticker=ticker, probability_up=round(p, 3), horizon=horizon, expected_move_pct=round(exp_move, 2),
+        band_low_pct=round(exp_move - Z_80 * sigma, 2), band_high_pct=round(exp_move + Z_80 * sigma, 2),
+        confidence="High" if mass > HIGH_MASS else "Medium" if mass > MEDIUM_MASS else "Low",
+        action="BUY" if p >= BUY_AT else "AVOID" if p <= AVOID_AT else "HOLD",
+        claims=claims, admitted=_relevant(items, ticker, "admitted"), quarantined=quarantined,
+        change_my_mind=_change_my_mind(p, stats, claims, by_id, quarantined, drivers),
+        drivers=[f"{'▲' if c.stance > 0 else '▼'} {c.text} [{c.evidence_id}]" for c in drivers[:4]],
+        last_close=stats["last"], data_note=data_note)
 
 
-def hold_trial(ticker: str, feed: list[FeedItem], px: FeedItem, df, horizon: int = 5, data_note: str = "") -> Verdict:
+def hold_trial(ticker: str, feed: list[FeedItem], px: FeedItem, df, *, horizon: int = 5,
+               data_note: str = "") -> Verdict:
+    """Run one full trial for `ticker`: counsels argue, skeptic cross-examines, judge rules."""
     stats = price_stats(df)
     relevant = [px] + [i for i in feed if not i.tickers or ticker in i.tickers]
     claims = price_claims(ticker, px, stats) + news_claims(ticker, relevant)
     claims = cross_examine(claims, {i.id: i for i in relevant}, stats)
-    return judge(ticker, claims, relevant, stats, horizon, data_note)
+    return judge(ticker, claims, relevant, stats, horizon=horizon, data_note=data_note)

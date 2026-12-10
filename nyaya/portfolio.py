@@ -85,5 +85,5 @@ def build_book(verdicts: list[Verdict], vols: dict[str, float], rules: RiskRules
         book.cash -= qty * v.last_close
     risk = sum(p.qty * (p.entry - p.stop) for p in book.positions)
     book.notes.append(f"Gross exposure {gross:.0%}, cash ₹{book.cash:,.0f}. "
-                      f"Worst case if every stop hits: −₹{risk:,.0f} ({risk / CAPITAL:.1%} of capital).")
+                      f"Worst case if every stop hits: -₹{risk:,.0f} ({risk / CAPITAL:.1%} of capital).")
     return book

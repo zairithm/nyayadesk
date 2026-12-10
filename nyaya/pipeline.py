@@ -24,7 +24,7 @@ class DeskResult:
     feed: list[FeedItem]
 
 
-def run_desk(tickers: list[str], prices: dict[str, pd.DataFrame], news: list[FeedItem],
+def run_desk(tickers: list[str], prices: dict[str, pd.DataFrame], news: list[FeedItem], *,
              extra_items: list[FeedItem] | None = None, horizon: int = 5, note: str = "") -> DeskResult:
     """Screen every item once, then hold one trial per ticker.
 
@@ -39,7 +39,7 @@ def run_desk(tickers: list[str], prices: dict[str, pd.DataFrame], news: list[Fee
         simulated = "SIMULATED" in note and t in note
         px = price_evidence(t, prices[t], bench, simulated)
         screen([px])
-        verdicts[t] = hold_trial(t, feed, px, prices[t], horizon, note)
+        verdicts[t] = hold_trial(t, feed, px, prices[t], horizon=horizon, data_note=note)
     q = sum(i.verdict == "quarantined" for i in feed)
     log.info("desk run: %d tickers, %d items, %d quarantined", len(tickers), len(feed), q)
     return DeskResult(verdicts, feed)

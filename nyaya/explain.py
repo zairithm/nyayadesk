@@ -6,12 +6,15 @@ checked: if it states a different probability, it is thrown away.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 
 from .guard import safe_excerpt
 from .market import name_of
 from .models import Verdict
+
+log = logging.getLogger("nyaya")
 
 DISCLAIMER_EN = ("Educational research tool, not investment advice. Not SEBI-registered. "
                  "Paper trades only; markets can move against any forecast.")
@@ -91,5 +94,6 @@ def narrate(v: Verdict, language: str = "English") -> str | None:
         if pcts and round(v.probability_up * 100) not in pcts:
             return None  # narrator tried to change the number: discard
         return text.strip()
-    except Exception:
+    except Exception as e:  # network, quota or SDK errors: fall back to templates
+        log.warning("Gemini narrator unavailable: %s", type(e).__name__)
         return None

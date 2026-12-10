@@ -46,7 +46,7 @@ def clean_text(value: str, limit: int) -> str:
     return _CONTROL.sub("", value or "").strip()[:limit]
 
 
-def build_judge_item(title: str, body: str, source: str, url: str, tickers: list[str],
+def build_judge_item(title: str, body: str, source: str, url: str, tickers: list[str], *,
                      existing: int = 0) -> FeedItem:
     """Validate a feed item typed by a judge and return it ready for screening."""
     title = clean_text(title, MAX_TITLE)

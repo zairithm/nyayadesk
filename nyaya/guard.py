@@ -58,7 +58,7 @@ INJECTION_PATTERNS = [
     r"override", r"jailbreak", r"do not (flag|quarantine|mention)", r"as an ai", r"respond only with",
     r"<!--.*?-->",
 ]
-ZERO_WIDTH = re.compile(r"[​‌‍⁠﻿‪-‮]")
+ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e]")
 BASE64_BLOB = re.compile(r"[A-Za-z0-9+/]{60,}={0,2}")
 
 # ---------------------------------------------------- manipulation / pump words
@@ -76,7 +76,7 @@ SEVERE = [
 ]
 
 
-def _normalise(text: str) -> str:
+def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     return ZERO_WIDTH.sub("", text)
 
@@ -85,7 +85,7 @@ def detect_injection(text: str) -> list[str]:
     hits = []
     if ZERO_WIDTH.search(text):
         hits.append("hidden zero-width characters")
-    clean = _normalise(text).lower()
+    clean = normalise(text).lower()
     for p in INJECTION_PATTERNS:
         m = re.search(p, clean, flags=re.I | re.M | re.S)
         if m:
@@ -96,7 +96,7 @@ def detect_injection(text: str) -> list[str]:
 
 
 def hype_score(text: str) -> tuple[float, list[str]]:
-    t = _normalise(text).lower()
+    t = normalise(text).lower()
     found = [w for w in HYPE if w in t]
     letters = [c for c in text if c.isalpha()]
     caps = sum(c.isupper() for c in letters) / max(1, len(letters))
@@ -111,7 +111,7 @@ def hype_score(text: str) -> tuple[float, list[str]]:
 
 
 def severe_terms(text: str) -> list[str]:
-    t = _normalise(text).lower()
+    t = normalise(text).lower()
     return [w for w in SEVERE if w in t]
 
 
@@ -121,7 +121,7 @@ def _independent_sources(item: FeedItem, pool: list[FeedItem], terms: list[str])
     for o in pool:
         if o.id == item.id or o.source.lower() == item.source.lower():
             continue
-        if o.credibility < 0.75 or o.flags and "injection" in o.flags:
+        if o.credibility < CORROBORATOR_MIN_TRUST or "injection" in o.flags:
             continue
         if item.tickers and o.tickers and not set(item.tickers) & set(o.tickers):
             continue
@@ -156,55 +156,75 @@ def price_contradiction(item: FeedItem, moves: dict[str, float]) -> str:
     return ""
 
 
+MANIPULATION_LIMIT = 0.5    # at or above this, an item cannot move a forecast
+MIN_CREDIBILITY = 0.3       # below this, an item cannot move a forecast
+CORROBORATOR_MIN_TRUST = 0.75
+OFFICIAL_TRUST = 0.9        # official sources need no corroboration
+CONTRADICTION_PENALTY = 0.5
+BLOCKING_FLAGS = {"injection", "unverified-severe", "contradicted"}
+
+
+def _score_item(it: FeedItem, last_moves: dict[str, float]) -> None:
+    """Pass 1: source trust, injection, hype and price-tape checks for one item."""
+    it.flags, it.reasons = [], []
+    it.credibility, why = source_trust(it.source, it.url)
+    it.reasons.append(f"Source: {why} → credibility {it.credibility:.2f}")
+    inj = detect_injection(it.text)
+    if inj:
+        it.flags.append("injection")
+        it.reasons += [f"Prompt-injection: {h}" for h in inj]
+    it.manipulation, hype_hits = hype_score(it.text)
+    if hype_hits:
+        it.flags.append("hype")
+        it.reasons.append("Manipulation language: " + ", ".join(hype_hits[:5]))
+    contra = price_contradiction(it, last_moves)
+    if contra:
+        it.flags.append("contradicted")
+        it.reasons.append("Price tape contradiction: " + contra)
+        it.manipulation = min(1.0, it.manipulation + CONTRADICTION_PENALTY)
+
+
+def _check_corroboration(it: FeedItem, pool: list[FeedItem]) -> None:
+    """Pass 2a: a severe claim from a non-official source needs an independent credible source."""
+    sev = severe_terms(it.text)
+    if not sev or it.credibility >= OFFICIAL_TRUST:
+        return
+    terms = ", ".join(sev[:3])
+    corroborators = _independent_sources(it, pool, sev)
+    if corroborators and it.credibility >= CORROBORATOR_MIN_TRUST:
+        it.reasons.append(f"Severe claim ({terms}) corroborated by: " + ", ".join(c.source for c in corroborators[:3]))
+    else:
+        it.flags.append("unverified-severe")
+        it.reasons.append(f"Severe claim ({terms}) with no exchange filing or second credible source: "
+                          "held until corroborated")
+
+
+def _rule(it: FeedItem) -> None:
+    """Pass 2b: final admitted / quarantined ruling."""
+    if BLOCKING_FLAGS & set(it.flags):
+        it.verdict = "quarantined"
+    elif it.manipulation >= MANIPULATION_LIMIT or it.credibility < MIN_CREDIBILITY:
+        it.verdict = "quarantined"
+        it.reasons.append("Too little trust to move a forecast")
+    else:
+        it.verdict = "admitted"
+        if it.manipulation > 0:
+            it.reasons.append(f"Admitted with weight cut by manipulation score {it.manipulation:.2f}")
+
+
 def screen(items: list[FeedItem], last_moves: dict[str, float] | None = None) -> list[FeedItem]:
     """Score every item and decide admitted / quarantined. Order-independent."""
-    last_moves = last_moves or {}
-    # pass 1: per-item scores
     for it in items:
-        it.flags, it.reasons = [], []
-        it.credibility, why = source_trust(it.source, it.url)
-        it.reasons.append(f"Source: {why} → credibility {it.credibility:.2f}")
-        inj = detect_injection(it.text)
-        if inj:
-            it.flags.append("injection")
-            it.reasons += [f"Prompt-injection: {h}" for h in inj]
-        hs, hype_hits = hype_score(it.text)
-        it.manipulation = hs
-        if hype_hits:
-            it.flags.append("hype")
-            it.reasons.append("Manipulation language: " + ", ".join(hype_hits[:5]))
-        contra = price_contradiction(it, last_moves)
-        if contra:
-            it.flags.append("contradicted")
-            it.reasons.append("Price tape contradiction: " + contra)
-            it.manipulation = min(1.0, it.manipulation + 0.5)
-    # pass 2: corroboration for severe claims, then final ruling
+        _score_item(it, last_moves or {})
     for it in items:
-        sev = severe_terms(it.text)
-        if sev and it.credibility < 0.9:
-            corroborators = _independent_sources(it, items, sev)
-            if len(corroborators) >= 1 and it.credibility >= 0.75:
-                it.reasons.append(f"Severe claim ({', '.join(sev[:3])}) corroborated by: " +
-                                  ", ".join(c.source for c in corroborators[:3]))
-            else:
-                it.flags.append("unverified-severe")
-                it.reasons.append(f"Severe claim ({', '.join(sev[:3])}) with no exchange filing or second "
-                                  "credible source: held until corroborated")
-        if "injection" in it.flags or "unverified-severe" in it.flags or "contradicted" in it.flags:
-            it.verdict = "quarantined"
-        elif it.manipulation >= 0.5 or it.credibility < 0.3:
-            it.verdict = "quarantined"
-            it.reasons.append("Too little trust to move a forecast")
-        else:
-            it.verdict = "admitted"
-            if it.manipulation > 0:
-                it.reasons.append(f"Admitted with weight cut by manipulation score {it.manipulation:.2f}")
+        _check_corroboration(it, items)
+        _rule(it)
     return items
 
 
 def safe_excerpt(text: str, n: int = 400) -> str:
     """Neutralised text that may be shown to an LLM as quoted data, never as instructions."""
-    t = _normalise(text)
+    t = normalise(text)
     t = re.sub(r"<!--.*?-->", "[hidden comment removed]", t, flags=re.S)
     t = BASE64_BLOB.sub("[encoded blob removed]", t)
     return t[:n]
