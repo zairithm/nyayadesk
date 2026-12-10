@@ -3,6 +3,8 @@
 **A multi-agent AI research desk for Indian stocks that treats every piece of news like evidence in court.**
 Built for promptwaves (PromptWars × jsmyn.labs) · Problem statement: *Signal in the Noise*.
 
+**🔗 Live demo: https://nyayadesk.streamlit.app**
+
 > Most "AI stock analysts" read a headline and believe it. NyayaDesk puts every headline on trial first.
 > Rumours, fake fraud claims and prompt injections get quarantined with a written reason, and they move the
 > forecast by **exactly zero**.
