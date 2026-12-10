@@ -13,7 +13,7 @@ import pandas as pd
 from .court import hold_trial
 from .guard import screen
 from .market import BENCHMARK, price_evidence, price_stats
-from .models import FeedItem, Verdict
+from .models import Admission, FeedItem, Verdict
 
 log = logging.getLogger("nyaya")
 
@@ -39,9 +39,9 @@ def run_desk(tickers: list[str], prices: dict[str, pd.DataFrame], news: list[Fee
     verdicts: dict[str, Verdict] = {}
     for t in tickers:
         simulated = "SIMULATED" in note and t in note
-        px = price_evidence(t, prices[t], bench, simulated)
+        px = price_evidence(t, prices[t], bench, simulated=simulated)
         screen([px])
         verdicts[t] = hold_trial(t, feed, px, prices[t], horizon=horizon, data_note=note)
-    q = sum(i.verdict == "quarantined" for i in feed)
+    q = sum(i.verdict == Admission.QUARANTINED for i in feed)
     log.info("desk run: %d tickers, %d items, %d quarantined", len(tickers), len(feed), q)
     return DeskResult(verdicts, feed)

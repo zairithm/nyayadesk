@@ -5,7 +5,7 @@ from nyaya.models import Claim
 
 
 def _px(prices, t):
-    px = price_evidence(t, prices[t], prices["^NSEI"], False)
+    px = price_evidence(t, prices[t], prices["^NSEI"], simulated=False)
     screen([px])
     return px
 
@@ -68,8 +68,10 @@ def test_skeptic_strikes_misquote_and_missing_evidence(prices):
     bad = [Claim("Bull Counsel", 1, "made up", px.id, "this sentence is not in the source", 0.5),
            Claim("Bull Counsel", 1, "ghost", "NOPE", "x", 0.5)]
     out = cross_examine(bad, {px.id: px}, stats)
-    assert out[0].status == "struck" and "not found" in out[0].ruling
-    assert out[1].status == "struck" and "does not exist" in out[1].ruling
+    assert out[0].status == "struck"
+    assert "not found" in out[0].ruling
+    assert out[1].status == "struck"
+    assert "does not exist" in out[1].ruling
 
 
 def test_change_my_mind_shows_counterfactual(prices, item):

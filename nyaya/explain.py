@@ -12,7 +12,7 @@ import re
 
 from .guard import safe_excerpt
 from .market import name_of
-from .models import Verdict
+from .models import Action, Verdict
 
 log = logging.getLogger("nyaya")
 
@@ -21,7 +21,7 @@ DISCLAIMER_EN = ("Educational research tool, not investment advice. Not SEBI-reg
 DISCLAIMER_HI = ("यह केवल शैक्षिक रिसर्च टूल है, निवेश सलाह नहीं। SEBI-रजिस्टर्ड नहीं। "
                  "सिर्फ़ पेपर ट्रेड; कोई भी अनुमान गलत हो सकता है।")
 
-ACTION_HI = {"BUY": "खरीद (पेपर)", "HOLD": "रुको और देखो", "AVOID": "दूर रहो"}
+ACTION_HI = {Action.BUY: "खरीद (पेपर)", Action.HOLD: "रुको और देखो", Action.AVOID: "दूर रहो"}
 
 
 def _reasons(v: Verdict, lean: str) -> str:
@@ -73,7 +73,16 @@ def llm_available() -> bool:
 
 
 def narrate(v: Verdict, language: str = "English") -> str | None:
-    """Ask Gemini for a friendlier explanation. Returns None if unavailable or if it changed the numbers."""
+    """Ask Gemini to rephrase a verdict for a beginner. The LLM narrates; it never decides.
+
+    Args:
+        v: The Judge's verdict; its numbers are passed in and must come back unchanged.
+        language: Target language, e.g. ``"Hindi"`` or ``"simple English"``.
+
+    Returns:
+        The rephrased text, or None if no key is set, the call fails, or the reply
+        states a different probability (in which case it is discarded).
+    """
     if not llm_available():
         return None
     try:
@@ -97,6 +106,6 @@ def narrate(v: Verdict, language: str = "English") -> str | None:
         if pcts and round(v.probability_up * 100) not in pcts:
             return None  # narrator tried to change the number: discard
         return text.strip()
-    except Exception as e:  # network, quota or SDK errors: fall back to templates
+    except Exception as e:  # noqa: BLE001 - network, quota or SDK errors: fall back to templates
         log.warning("Gemini narrator unavailable: %s", type(e).__name__)
         return None

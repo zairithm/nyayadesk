@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .market import name_of, sector_of
-from .models import Verdict
+from .models import Action, Verdict
 
 CAPITAL = 1_000_000.0  # ₹10 lakh paper money
 
@@ -92,7 +92,17 @@ def _size(v: Verdict, sigma: float, rules: RiskRules, limits: _Limits) -> Positi
 
 def build_book(verdicts: list[Verdict], vols: dict[str, float], rules: RiskRules,
                current_drawdown: float = 0.0) -> Book:
-    """Turn verdicts into a paper portfolio under per-stock, sector, gross and drawdown limits."""
+    """Turn verdicts into a paper portfolio under per-stock, sector, gross and drawdown limits.
+
+    Args:
+        verdicts: One verdict per stock; only BUYs with enough edge are sized.
+        vols: Daily volatility per ticker (fraction), used for Kelly sizing and stops.
+        rules: Hard risk limits.
+        current_drawdown: Book drawdown so far (negative); past the kill-switch nothing is opened.
+
+    Returns:
+        A Book with positions, rejected ideas (each with a reason), cash and risk notes.
+    """
     book = Book()
     if current_drawdown <= -rules.drawdown_kill:
         book.notes.append(f"KILL-SWITCH: book drawdown {current_drawdown:.1%} breached {-rules.drawdown_kill:.0%}. "
@@ -100,7 +110,7 @@ def build_book(verdicts: list[Verdict], vols: dict[str, float], rules: RiskRules
         return book
     limits = _Limits()
     for v in sorted(verdicts, key=lambda v: -v.probability_up):
-        if v.action != "BUY" or v.probability_up - 0.5 < rules.min_edge:
+        if v.action != Action.BUY or v.probability_up - 0.5 < rules.min_edge:
             book.rejected.append(f"{name_of(v.ticker)}: {v.action} at P(up) {v.probability_up:.0%}; no trade.")
             continue
         sigma = max(vols.get(v.ticker, DEFAULT_DAILY_VOL), MIN_DAILY_VOL) * (v.horizon ** 0.5)

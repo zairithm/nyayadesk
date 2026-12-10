@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .models import FeedItem, PriceStats
+from .models import FeedItem, Origin, PriceStats
 
 log = logging.getLogger("nyaya")
 
@@ -89,19 +89,28 @@ def _download_one(ticker: str, period: str) -> pd.DataFrame | None:
         import yfinance as yf
 
         df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
-    except Exception as e:  # network or rate-limit: caller falls back to simulated data
+    except Exception as e:  # noqa: BLE001 - network or rate-limit: caller falls back to simulated data
         log.warning("price retry failed for %s: %s", ticker, type(e).__name__)
         return None
     return df if len(df) > MIN_HISTORY_DAYS else None
 
 
 def load_prices(tickers: list[str], period: str = "1y") -> tuple[dict[str, pd.DataFrame], str]:
-    """Return ({ticker: OHLCV}, note). Falls back to clearly labelled simulated data."""
+    """Download end-of-day prices for the watchlist plus the NIFTY 50 benchmark.
+
+    Args:
+        tickers: NSE symbols (with the ``.NS`` suffix).
+        period: yfinance history period, e.g. ``"1y"``.
+
+    Returns:
+        ``({ticker: OHLCV frame}, note)``. Any ticker that cannot be downloaded gets
+        deterministic simulated prices, and the note names it so the UI can say so.
+    """
     symbols = [*tickers, BENCHMARK]
     note = "Live NSE end-of-day prices from Yahoo Finance (yfinance)."
     try:
         out = _download_batch(symbols, period)
-    except Exception as e:  # network blocked, rate limit, etc.
+    except Exception as e:  # noqa: BLE001 - network blocked or rate-limited: use simulated data
         out, note = {}, f"yfinance unavailable ({type(e).__name__})."
     for t in (t for t in symbols if t not in out):
         df = _download_one(t, period)
@@ -121,7 +130,14 @@ def _ret(c: pd.Series, days: int) -> float:
 
 
 def price_stats(df: pd.DataFrame) -> PriceStats:
-    """Trend, momentum and volatility statistics from an OHLCV frame."""
+    """Trend, momentum and volatility statistics from an OHLCV frame.
+
+    Args:
+        df: Daily OHLCV history with a ``Close`` column, oldest first.
+
+    Returns:
+        PriceStats with returns and volatility in percent (``vol_daily`` as a fraction).
+    """
     c = df["Close"].astype(float)
     r = c.pct_change().dropna()
     sma50 = c.rolling(50).mean().iloc[-1]
@@ -139,7 +155,8 @@ def price_stats(df: pd.DataFrame) -> PriceStats:
     }
 
 
-def price_evidence(ticker: str, df: pd.DataFrame, bench: pd.DataFrame | None, simulated: bool) -> FeedItem:
+def price_evidence(ticker: str, df: pd.DataFrame, bench: pd.DataFrame | None, *,
+                   simulated: bool) -> FeedItem:
     """The price tape as a citable evidence item, so counsels must quote it like any source."""
     s = price_stats(df)
     rel = ""
@@ -156,7 +173,7 @@ def price_evidence(ticker: str, df: pd.DataFrame, bench: pd.DataFrame | None, si
     src = "yfinance OHLCV (NSE)" if not simulated else "yfinance-SIMULATED (offline fallback)"
     return FeedItem(id=f"PX-{ticker.split('.', maxsplit=1)[0]}", title=f"{name_of(ticker)} price tape", body=body,
                     source=src, url=f"https://finance.yahoo.com/quote/{ticker}",
-                    published=s["date"], tickers=[ticker], origin="price")
+                    published=s["date"], tickers=[ticker], origin=Origin.PRICE)
 
 
 def _news_url(c: dict[str, Any], n: dict[str, Any]) -> str:
@@ -190,7 +207,7 @@ def _parse_news(ticker: str, i: int, n: dict[str, Any]) -> FeedItem | None:
     body = (c.get("summary") or c.get("description") or "")[:MAX_NEWS_BODY]
     item_id = f"NW-{ticker.split('.', maxsplit=1)[0]}-{i + 1}"
     return FeedItem(id=item_id, title=title, body=body, source=_news_source(c, n),
-                    url=_news_url(c, n), published=_news_date(c, n), tickers=[ticker], origin="live")
+                    url=_news_url(c, n), published=_news_date(c, n), tickers=[ticker], origin=Origin.LIVE)
 
 
 def load_news(ticker: str, limit: int = 6) -> list[FeedItem]:
@@ -198,7 +215,7 @@ def load_news(ticker: str, limit: int = 6) -> list[FeedItem]:
     try:
         import yfinance as yf
         news = yf.Ticker(ticker).news or []
-    except Exception as e:  # network or API change: no news is better than a crash
+    except Exception as e:  # noqa: BLE001 - network or API change: no news beats a crash
         log.warning("news unavailable for %s: %s", ticker, type(e).__name__)
         return []
     parsed = (_parse_news(ticker, i, n) for i, n in enumerate(news[:limit]))
@@ -215,6 +232,6 @@ def load_news_many(tickers: list[str], limit: int = 5, timeout: float = 20.0) ->
                 out.extend(fut.result(timeout=timeout))
             except FutureTimeout:
                 log.warning("news fetch timed out for %s", t)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one bad ticker must not block the rest
                 log.warning("news fetch failed for %s: %s", t, type(e).__name__)
     return out

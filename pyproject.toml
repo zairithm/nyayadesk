@@ -18,23 +18,30 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "C4", "C90", "RET", "PIE", "N", "ARG", "ANN", "D1", "PL", "RUF"]
+select = [
+    "E", "F", "W", "I", "B", "UP", "S", "SIM", "C4", "C90", "RET", "PIE", "N", "ARG", "ANN", "D", "PL", "RUF",
+    "BLE", "TRY", "EM", "FBT", "PT", "PERF", "FURB", "ERA", "T20",
+]
 ignore = [
     "S101",     # assert is fine in tests
     "S311",     # random numbers are only used for simulated fallback prices
     "D105", "D107",
     "ANN401",
+    "TRY003",   # short, user-facing ValidationError messages read best at the raise site
     "PLR0913",  # long keyword-only signatures are intentional (judge, run_desk)
     "PLR2004",  # remaining literals are self-describing (0.5 = coin flip, 100 = percent)
     "RUF001", "RUF002", "RUF003",  # curly quotes and ₹ are deliberate in user-facing text
     "PLC0415",  # yfinance / google-genai are imported lazily: optional, slow to import, stubbed in tests
 ]
 
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S", "B", "ANN", "D1", "ARG", "PL"]
+"tests/*" = ["S", "B", "ANN", "D", "ARG", "PL", "EM", "FBT", "TRY"]
 
 [tool.mypy]
 python_version = "3.12"

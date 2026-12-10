@@ -94,7 +94,7 @@ def _gauge(v: Verdict) -> None:
     st.plotly_chart(fig, use_container_width=True, key="gauge")
 
 
-def _narrator(v: Verdict, hindi: bool) -> None:
+def _narrator(v: Verdict, *, hindi: bool) -> None:
     """Optional Gemini rephrasing; discarded if it changes the numbers."""
     if not (llm_available() and st.button("Friendlier explanation (Gemini narrator)")):
         return
@@ -105,7 +105,7 @@ def _narrator(v: Verdict, hindi: bool) -> None:
         st.warning("Narrator unavailable or it tried to change the numbers, so it was discarded.")
 
 
-def _judgment(v: Verdict, hindi: bool) -> None:
+def _judgment(v: Verdict, *, hindi: bool) -> None:
     """Right-hand panel: gauge, plain-language verdict, voice, narrator and what would change it."""
     ui.section("Judgment")
     _gauge(v)
@@ -113,7 +113,7 @@ def _judgment(v: Verdict, hindi: bool) -> None:
     explanation = explain_hi(v) if hindi else explain_en(v)
     st.markdown(explanation)
     ui.speak_button(explanation.replace("**", ""), "hi-IN" if hindi else "en-IN", "Hindi" if hindi else "English")
-    _narrator(v, hindi)
+    _narrator(v, hindi=hindi)
     st.markdown("**What would change my mind**")
     st.markdown("\n".join(f"- {m}" for m in v.change_my_mind))
     st.caption(DISCLAIMER_HI if hindi else DISCLAIMER_EN)
@@ -144,7 +144,7 @@ def render_courtroom(ctx: Context) -> None:
         for claim in v.claims:
             ui.claim_card(claim)
     with right:
-        _judgment(v, ctx.hindi)
+        _judgment(v, hindi=ctx.hindi)
     _price_chart(ctx, pick, v)
 
 

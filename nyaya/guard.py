@@ -10,7 +10,7 @@ import re
 import unicodedata
 from urllib.parse import urlparse
 
-from .models import FeedItem
+from .models import Admission, FeedItem
 
 # ---------------------------------------------------------------- source trust
 OFFICIAL = {
@@ -114,7 +114,7 @@ def detect_injection(text: str) -> list[str]:
         hits.append("hidden zero-width characters")
     clean = normalise(text).lower()
     for pattern in INJECTION_PATTERNS:
-        m = re.search(pattern, clean, flags=re.I | re.M | re.S)
+        m = re.search(pattern, clean, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL)
         if m:
             hits.append(f"instruction-like text: “{m.group(0)[:60]}”")
     if BASE64_BLOB.search(text):
@@ -243,18 +243,29 @@ def _check_corroboration(it: FeedItem, pool: list[FeedItem]) -> None:
 def _rule(it: FeedItem) -> None:
     """Pass 2b: final admitted / quarantined ruling."""
     if BLOCKING_FLAGS & set(it.flags):
-        it.verdict = "quarantined"
+        it.verdict = Admission.QUARANTINED
     elif it.manipulation >= MANIPULATION_LIMIT or it.credibility < MIN_CREDIBILITY:
-        it.verdict = "quarantined"
+        it.verdict = Admission.QUARANTINED
         it.reasons.append("Too little trust to move a forecast")
     else:
-        it.verdict = "admitted"
+        it.verdict = Admission.ADMITTED
         if it.manipulation > 0:
             it.reasons.append(f"Admitted with weight cut by manipulation score {it.manipulation:.2f}")
 
 
 def screen(items: list[FeedItem], last_moves: dict[str, float] | None = None) -> list[FeedItem]:
-    """Score every item and decide admitted / quarantined. Order-independent."""
+    """Score every item and decide admitted / quarantined. Order-independent.
+
+    Pass 1 scores each item on its own (source trust, injection, hype, price
+    contradiction); pass 2 checks corroboration across items and rules.
+
+    Args:
+        items: Feed items to screen. They are updated in place.
+        last_moves: Recent % move per ticker, used to catch headlines the tape contradicts.
+
+    Returns:
+        The same items, each with credibility, manipulation, flags, reasons and a verdict.
+    """
     for it in items:
         _score_item(it, last_moves or {})
     for it in items:
@@ -266,6 +277,6 @@ def screen(items: list[FeedItem], last_moves: dict[str, float] | None = None) ->
 def safe_excerpt(text: str, n: int = 400) -> str:
     """Neutralised text that may be shown to an LLM as quoted data, never as instructions."""
     t = normalise(text)
-    t = re.sub(r"<!--.*?-->", "[hidden comment removed]", t, flags=re.S)
+    t = re.sub(r"<!--.*?-->", "[hidden comment removed]", t, flags=re.DOTALL)
     t = BASE64_BLOB.sub("[encoded blob removed]", t)
     return t[:n]

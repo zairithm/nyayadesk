@@ -20,10 +20,11 @@ def test_run_desk_does_not_mutate_inputs(prices):
 
 
 def test_price_evidence_text(prices):
-    px = price_evidence("TCS.NS", prices["TCS.NS"], prices["^NSEI"], False)
+    px = price_evidence("TCS.NS", prices["TCS.NS"], prices["^NSEI"], simulated=False)
     s = price_stats(prices["TCS.NS"])
-    assert f"{s['last']:,.2f}" in px.body and "relative strength" in px.body
-    assert price_evidence("TCS.NS", prices["TCS.NS"], None, True).source.endswith("(offline fallback)")
+    assert f"{s['last']:,.2f}" in px.body
+    assert "relative strength" in px.body
+    assert price_evidence("TCS.NS", prices["TCS.NS"], None, simulated=True).source.endswith("(offline fallback)")
 
 
 def test_load_prices_falls_back_when_offline(monkeypatch):
@@ -35,7 +36,9 @@ def test_load_prices_falls_back_when_offline(monkeypatch):
     monkeypatch.setattr(yfinance, "download", boom)
     monkeypatch.setattr(yfinance.Ticker, "history", boom)
     out, note = market.load_prices(["TCS.NS"])
-    assert "SIMULATED" in note and isinstance(out["TCS.NS"], pd.DataFrame) and len(out["TCS.NS"]) > 30
+    assert "SIMULATED" in note
+    assert isinstance(out["TCS.NS"], pd.DataFrame)
+    assert len(out["TCS.NS"]) > 30
 
 
 def test_load_news_handles_failure(monkeypatch):
@@ -66,7 +69,8 @@ def test_load_news_parses_both_formats(monkeypatch):
 
     monkeypatch.setattr(yfinance, "Ticker", Fake)
     items = market.load_news("TCS.NS")
-    assert [i.title for i in items] == ["A", "B"] and items[0].source == "Reuters"
+    assert [i.title for i in items] == ["A", "B"]
+    assert items[0].source == "Reuters"
 
 
 def test_load_news_many_keeps_order_and_survives_failures(monkeypatch):

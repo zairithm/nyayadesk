@@ -95,8 +95,9 @@ The `Dockerfile` serves Streamlit on `$PORT` (8080) as a non-root user.
 ## Testing
 
 ```bash
-pytest --cov=nyaya --cov=ui # 48 tests incl. headless UI tests (Streamlit AppTest), ~96% coverage, offline
-ruff check .                # lint, security (bandit "S"), complexity ≤ 10, docstrings, type annotations
+pip install -r requirements-dev.txt
+pytest --cov=nyaya --cov=ui # 53 tests incl. headless UI tests (Streamlit AppTest), ~96% coverage, offline
+ruff check .                # 29 rule sets: security (bandit), complexity ≤ 10, docstrings, annotations, pylint, …
 mypy                        # strict typing: every function annotated, no untyped defs
 pre-commit install          # optional: run ruff + mypy on every commit
 ```
@@ -114,7 +115,10 @@ GitHub Actions runs lint, type-check and tests (with an 85% coverage gate) on ev
 
 ### Code quality
 
-- Every function has a docstring and full type hints; shared shapes are typed (`PriceStats` TypedDict, `Attack` TypedDict, `Final` constants).
+- Every function has a docstring (Google style, with Args/Returns on the public API) and full type hints.
+- Domain values are enums, not magic strings: `Action`, `Admission`, `Ruling`, `Agent`, `Confidence`, `Origin` (`nyaya/models.py`); shared shapes are TypedDicts (`PriceStats`, `Attack`).
+- Each courtroom agent lives in its own module: `nyaya/court/counsel.py`, `skeptic.py`, `judge.py`, with quote checking in `quotes.py`.
+- Styling lives in real stylesheets (`ui/styles/*.css`) driven by CSS variables from one WCAG-checked palette.
 - No function exceeds cyclomatic complexity 10 (ruff `C90`); average complexity is A (3.7) and every module scores A on the maintainability index (radon).
 - Tuning numbers are named constants at the top of each module (`TREND_STRENGTH`, `MIN_CLAIMED_MOVE_PCT`, `MIN_WEIGHT`, …), so every threshold is explained once.
 - One renderer per tab (`ui/views.py`, `ui/attack_lab.py`); `app.py` only wires settings → cached data → pipeline → views.
@@ -123,8 +127,10 @@ GitHub Actions runs lint, type-check and tests (with an 85% coverage gate) on ev
 
 ```
 app.py              entry point: sidebar → cached data → pipeline → views
-nyaya/              engine (no Streamlit): guard, court, market, portfolio, explain, validation, pipeline
-ui/                 theme (WCAG-AA palette), accessible components, one view per tab (attack_lab.py split out)
+nyaya/              engine (no Streamlit): guard, market, portfolio, explain, validation, pipeline
+nyaya/court/        one module per agent: counsel, skeptic, judge (+ quotes)
+ui/                 theme (WCAG-AA palette), accessible components, one view per tab
+ui/styles/          stylesheets (base + high-contrast), coloured by CSS variables
 tests/              unit + UI tests, all offline
 ```
 

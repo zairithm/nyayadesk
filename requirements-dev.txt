@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest>=8.3
+pytest-cov>=6.0
+ruff>=0.8
+mypy>=1.14
+pandas-stubs>=2.2
+pre-commit>=4.0
+radon>=6.0

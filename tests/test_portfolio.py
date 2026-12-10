@@ -18,16 +18,19 @@ def test_position_and_sector_caps():
 
 def test_hold_and_avoid_are_not_traded():
     book = build_book([_v("TCS.NS", 0.5, "HOLD"), _v("INFY.NS", 0.3, "AVOID")], {}, RiskRules())
-    assert not book.positions and len(book.rejected) == 2
+    assert not book.positions
+    assert len(book.rejected) == 2
 
 
 def test_kill_switch_blocks_new_trades():
     book = build_book([_v("TCS.NS", 0.75)], {"TCS.NS": 0.01}, RiskRules(drawdown_kill=0.08), current_drawdown=-0.10)
-    assert not book.positions and book.notes[0].startswith("KILL")
+    assert not book.positions
+    assert book.notes[0].startswith("KILL")
 
 
 def test_worst_case_loss_reported():
     book = build_book([_v("TCS.NS", 0.75)], {"TCS.NS": 0.01}, RiskRules())
-    assert book.positions and "Worst case" in book.notes[-1]
+    assert book.positions
+    assert "Worst case" in book.notes[-1]
     assert book.positions[0].stop < book.positions[0].entry
     assert sum(p.rupees for p in book.positions) <= CAPITAL * 0.70

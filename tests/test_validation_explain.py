@@ -28,7 +28,10 @@ def test_judge_item_validation():
     with pytest.raises(ValidationError):
         build_judge_item("t", "b", "s", "", [], existing=25)
     it = build_judge_item(" Title\x00 ", "x" * 5000, "", "https://a.com", ["TCS.NS"])
-    assert it.title == "Title" and len(it.body) == 2000 and it.source == "unspecified" and it.origin == "judge"
+    assert it.title == "Title"
+    assert len(it.body) == 2000
+    assert it.source == "unspecified"
+    assert it.origin == "judge"
 
 
 def _verdict():
@@ -38,8 +41,10 @@ def _verdict():
 
 def test_explanations():
     v = _verdict()
-    assert "62%" in explain_en(v) and "BUY" in explain_en(v)
-    assert "62" in explain_hi(v) and "प्रतिशत" in explain_hi(v)
+    assert "62%" in explain_en(v)
+    assert "BUY" in explain_en(v)
+    assert "62" in explain_hi(v)
+    assert "प्रतिशत" in explain_hi(v)
     assert "not investment advice" in DISCLAIMER_EN.lower()
 
 

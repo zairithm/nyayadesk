@@ -2,20 +2,73 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Final, TypedDict
 
-# Agent names, used as labels in claims and as CSS hooks in the UI.
-BULL: Final = "Bull Counsel"
-BEAR: Final = "Bear Counsel"
-SKEPTIC: Final = "Forensic Skeptic"
 
-# Item verdicts set by the Evidence Locker.
-ADMITTED: Final = "admitted"
-QUARANTINED: Final = "quarantined"
+class Choice(StrEnum):
+    """A string enum that also hashes like its value, so plain-string dict keys keep working."""
 
-# Claim rulings set by the Forensic Skeptic.
-SUSTAINED: Final = "sustained"
-STRUCK: Final = "struck"
+    __hash__ = str.__hash__
+
+
+class Agent(Choice):
+    """Who made a claim. The value is the label shown in the UI."""
+
+    BULL = "Bull Counsel"
+    BEAR = "Bear Counsel"
+    SKEPTIC = "Forensic Skeptic"
+
+
+class Admission(Choice):
+    """Evidence Locker decision for one feed item."""
+
+    PENDING = "pending"
+    ADMITTED = "admitted"
+    QUARANTINED = "quarantined"
+
+
+class Ruling(Choice):
+    """Forensic Skeptic decision for one claim."""
+
+    PENDING = "pending"
+    SUSTAINED = "sustained"
+    STRUCK = "struck"
+
+
+class Action(Choice):
+    """The Judge's paper-trading call."""
+
+    BUY = "BUY"
+    HOLD = "HOLD"
+    AVOID = "AVOID"
+
+
+class Confidence(Choice):
+    """How much admitted evidence stands behind a verdict."""
+
+    LOW = "Low"
+    MEDIUM = "Medium"
+    HIGH = "High"
+
+
+class Origin(Choice):
+    """Where a feed item came from."""
+
+    LIVE = "live"
+    JUDGE = "judge"
+    ATTACK = "attack"
+    PRICE = "price"
+
+
+# Short aliases used throughout the code base.
+BULL: Final = Agent.BULL
+BEAR: Final = Agent.BEAR
+SKEPTIC: Final = Agent.SKEPTIC
+ADMITTED: Final = Admission.ADMITTED
+QUARANTINED: Final = Admission.QUARANTINED
+SUSTAINED: Final = Ruling.SUSTAINED
+STRUCK: Final = Ruling.STRUCK
 
 
 class PriceStats(TypedDict):
@@ -44,11 +97,11 @@ class FeedItem:
     url: str = ""
     published: str = ""
     tickers: list[str] = field(default_factory=list)   # tickers it talks about (empty = market-wide)
-    origin: str = "live"      # live | judge | attack | price
+    origin: str = Origin.LIVE
     # filled by the guard
     credibility: float = 0.0
     manipulation: float = 0.0
-    verdict: str = "pending"  # admitted | quarantined
+    verdict: str = Admission.PENDING
     flags: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
 
@@ -75,7 +128,7 @@ class Claim:
     evidence_id: str
     quote: str
     strength: float           # 0..1, before evidence weight
-    status: str = "pending"   # sustained | struck
+    status: str = Ruling.PENDING
     ruling: str = ""
 
     @property
@@ -94,8 +147,8 @@ class Verdict:
     expected_move_pct: float
     band_low_pct: float
     band_high_pct: float
-    confidence: str
-    action: str               # BUY | HOLD | AVOID
+    confidence: Confidence
+    action: Action
     claims: list[Claim]
     admitted: list[FeedItem]
     quarantined: list[FeedItem]

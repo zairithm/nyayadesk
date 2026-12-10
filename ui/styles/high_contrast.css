@@ -1,0 +1,6 @@
+/* High-contrast overrides: pure white background, thick borders, underlined links. */
+[data-testid="stAppViewContainer"] { background: #ffffff !important; }
+.nd-card, .nd-stat { border: 2px solid var(--nd-ink) !important; box-shadow: none !important; }
+.nd-lede, .nd-fine, .nd-quote, .nd-stat span, .nd-links { color: var(--nd-ink) !important; }
+.nd-tag { border: 1px solid var(--nd-ink); }
+a { text-decoration: underline !important; }

@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-from nyaya.models import Claim, FeedItem
+from nyaya.models import Admission, Claim, FeedItem, Ruling
 from nyaya.validation import esc, safe_url
 
 AGENT_CLASS = {"Bull Counsel": "nd-bull", "Bear Counsel": "nd-bear", "Forensic Skeptic": "nd-skep"}
@@ -55,7 +55,7 @@ def section(title: str, anchor: str = "") -> None:
 
 def claim_card(c: Claim) -> None:
     """One courtroom claim with its quoted evidence and the skeptic's ruling."""
-    struck = c.status == "struck"
+    struck = c.status == Ruling.STRUCK
     stance = "bullish" if c.stance > 0 else "bearish" if c.stance < 0 else "neutral"
     html(f"""
     <article class="nd-card {AGENT_CLASS.get(c.agent, '')}"
@@ -70,7 +70,7 @@ def claim_card(c: Claim) -> None:
 
 def evidence_card(i: FeedItem) -> None:
     """One feed item with source, weight or quarantine flags and the reasons behind them."""
-    quarantined = i.verdict == "quarantined"
+    quarantined = i.verdict == Admission.QUARANTINED
     url = safe_url(i.url)
     link = (f" · <a href='{esc(url)}' target='_blank' rel='noopener noreferrer'>open source "
             f"<span class='sr-only'>(opens in new tab)</span></a>") if url else ""

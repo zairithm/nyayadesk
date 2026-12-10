@@ -13,7 +13,7 @@ import streamlit as st
 
 from nyaya.explain import llm_available
 from nyaya.market import UNIVERSE, load_news_many, load_prices, name_of
-from nyaya.models import QUARANTINED, FeedItem, Verdict
+from nyaya.models import QUARANTINED, Action, FeedItem, Verdict
 from nyaya.pipeline import DeskResult, run_desk
 from nyaya.portfolio import RiskRules
 from ui import components as ui
@@ -51,7 +51,7 @@ def load_secrets() -> None:
         for key in SECRET_KEYS:
             if key in st.secrets and not os.environ.get(key):
                 os.environ[key] = st.secrets[key]
-    except Exception:  # no secrets.toml is the normal state
+    except Exception:  # noqa: BLE001 - no secrets.toml is the normal state
         log.debug("no Streamlit secrets file; using environment only")
 
 
@@ -116,7 +116,7 @@ def _hero(verdicts: dict[str, Verdict], feed: list[FeedItem], note: str) -> None
     """Headline counters shown above the tabs."""
     ui.hero({"Stocks on trial": str(len(verdicts)), "Items screened": str(len(feed)),
              "Quarantined": str(sum(i.verdict == QUARANTINED for i in feed)),
-             "BUY calls": str(sum(v.action == "BUY" for v in verdicts.values()))}, note)
+             "BUY calls": str(sum(v.action == Action.BUY for v in verdicts.values()))}, note)
 
 
 def main() -> None:
@@ -129,7 +129,7 @@ def main() -> None:
     ss.setdefault("attacks", [])
 
     cfg = sidebar()
-    theme.inject(cfg.high_contrast)
+    theme.inject(high_contrast=cfg.high_contrast)
     ui.nav()
     if not cfg.tickers:
         st.warning("Pick at least one stock in the sidebar to start.")
