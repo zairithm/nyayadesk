@@ -95,8 +95,10 @@ The `Dockerfile` serves Streamlit on `$PORT` (8080) as a non-root user.
 ## Testing
 
 ```bash
-pytest --cov=nyaya --cov=ui # 48 tests incl. headless UI tests (Streamlit AppTest), ~95% coverage, offline
-ruff check .                # lint plus security rules (bandit "S" set)
+pytest --cov=nyaya --cov=ui # 48 tests incl. headless UI tests (Streamlit AppTest), ~96% coverage, offline
+ruff check .                # lint, security (bandit "S"), complexity ≤ 10, docstrings, type annotations
+mypy                        # strict typing: every function annotated, no untyped defs
+pre-commit install          # optional: run ruff + mypy on every commit
 ```
 
 The tests cover:
@@ -108,14 +110,21 @@ The tests cover:
 
 - the UI end to end with Streamlit `AppTest`: all tabs render, "Fire all attacks" scores 6/6, a judge-typed injection is quarantined, a `javascript:` URL is rejected, high-contrast and Hindi modes work, and the kill-switch fires.
 
-GitHub Actions runs lint and tests on every push (`.github/workflows/ci.yml`).
+GitHub Actions runs lint, type-check and tests (with an 85% coverage gate) on every push (`.github/workflows/ci.yml`).
+
+### Code quality
+
+- Every function has a docstring and full type hints; shared shapes are typed (`PriceStats` TypedDict, `Attack` TypedDict, `Final` constants).
+- No function exceeds cyclomatic complexity 10 (ruff `C90`); average complexity is A (3.7) and every module scores A on the maintainability index (radon).
+- Tuning numbers are named constants at the top of each module (`TREND_STRENGTH`, `MIN_CLAIMED_MOVE_PCT`, `MIN_WEIGHT`, …), so every threshold is explained once.
+- One renderer per tab (`ui/views.py`, `ui/attack_lab.py`); `app.py` only wires settings → cached data → pipeline → views.
 
 ## Project layout
 
 ```
 app.py              entry point: sidebar → cached data → pipeline → views
 nyaya/              engine (no Streamlit): guard, court, market, portfolio, explain, validation, pipeline
-ui/                 theme (WCAG-AA palette), accessible components, one view per tab
+ui/                 theme (WCAG-AA palette), accessible components, one view per tab (attack_lab.py split out)
 tests/              unit + UI tests, all offline
 ```
 
@@ -174,3 +183,7 @@ This project was written during the hackathon (10 Dec 2026) with help from **Cla
 ## Disclaimer
 
 Educational research tool only. **Not investment advice.** Not SEBI-registered. Paper trades only.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

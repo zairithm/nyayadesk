@@ -5,6 +5,9 @@ light canvas. A high-contrast mode raises everything to AAA-like levels.
 """
 from __future__ import annotations
 
+from typing import Any
+
+import plotly.graph_objects as go
 import streamlit as st
 
 INK = "#16141f"          # body text, 16.9:1 on white
@@ -45,7 +48,9 @@ html, body, .stMarkdown, .stMarkdown p, .stMarkdown li, label, button, input, te
 
 /* hero */
 .nd-hero {{ display:grid; grid-template-columns: 1.25fr 1fr; gap: 40px; align-items:center; padding: 18px 0 26px; }}
-.nd-hero h1.nd-h1, h1.nd-h1, .nd-h1 {{ font-family:'Instrument Serif', Georgia, 'Times New Roman', serif !important; font-weight:400 !important; color:{INK};
+.nd-hero h1.nd-h1, h1.nd-h1, .nd-h1 {{
+  font-family:'Instrument Serif', Georgia, 'Times New Roman', serif !important;
+  font-weight:400 !important; color:{INK};
   padding: 0 !important;
   font-size: clamp(2.6rem, 5.2vw, 4.4rem); line-height: 1.0; letter-spacing:-.02em; margin:0; }}
 .nd-h1 em {{ font-family: inherit !important; font-style: italic; color:{SKEPTIC}; }}
@@ -110,11 +115,11 @@ def inject(high_contrast: bool = False) -> None:
         st.markdown(_HIGH_CONTRAST, unsafe_allow_html=True)
 
 
-def plotly_layout(fig, height: int = 300, **kw):
+def plotly_layout(fig: go.Figure, height: int = 300, **kw: Any) -> go.Figure:
     """Shared chart styling: transparent background, readable ink, no clutter."""
-    fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10), paper_bgcolor="rgba(0,0,0,0)",
-                      plot_bgcolor="rgba(255,255,255,.7)", font=dict(family="Inter, sans-serif", color=INK, size=13),
-                      **kw)
+    fig.update_layout(height=height, margin={"l": 10, "r": 10, "t": 30, "b": 10}, paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(255,255,255,.7)",
+                      font={"family": "Inter, sans-serif", "color": INK, "size": 13}, **kw)
     fig.update_xaxes(gridcolor="rgba(22,20,31,.06)")
     fig.update_yaxes(gridcolor="rgba(22,20,31,.08)")
     return fig

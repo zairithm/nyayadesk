@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -19,6 +20,7 @@ def html(markup: str) -> None:
 
 
 def nav() -> None:
+    """Top navigation bar with the brand and a skip link to How it works."""
     html("""
     <nav class="nd-nav" aria-label="Primary">
       <div class="nd-brand"><span class="nd-mark" aria-hidden="true">N</span>NyayaDesk</div>
@@ -46,11 +48,13 @@ def hero(stats: dict[str, str], note: str) -> None:
 
 
 def section(title: str, anchor: str = "") -> None:
+    """Serif section heading, optionally with an anchor id for in-page links."""
     aid = f" id='{esc(anchor)}'" if anchor else ""
     html(f"<h2 class='nd-section'{aid}>{esc(title)}</h2>")
 
 
 def claim_card(c: Claim) -> None:
+    """One courtroom claim with its quoted evidence and the skeptic's ruling."""
     struck = c.status == "struck"
     stance = "bullish" if c.stance > 0 else "bearish" if c.stance < 0 else "neutral"
     html(f"""
@@ -65,6 +69,7 @@ def claim_card(c: Claim) -> None:
 
 
 def evidence_card(i: FeedItem) -> None:
+    """One feed item with source, weight or quarantine flags and the reasons behind them."""
     quarantined = i.verdict == "quarantined"
     url = safe_url(i.url)
     link = (f" · <a href='{esc(url)}' target='_blank' rel='noopener noreferrer'>open source "
@@ -83,7 +88,7 @@ def evidence_card(i: FeedItem) -> None:
     </article>""")
 
 
-def chart(fig, data: pd.DataFrame, summary: str, key: str) -> None:
+def chart(fig: go.Figure, data: pd.DataFrame, summary: str, key: str) -> None:
     """A chart plus its text summary and an optional data table (screen-reader friendly)."""
     st.plotly_chart(fig, use_container_width=True, key=f"fig_{key}",
                     config={"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]})

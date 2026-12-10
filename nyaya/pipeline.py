@@ -20,6 +20,8 @@ log = logging.getLogger("nyaya")
 
 @dataclass
 class DeskResult:
+    """Verdicts per ticker plus the screened feed they were built from."""
+
     verdicts: dict[str, Verdict]
     feed: list[FeedItem]
 

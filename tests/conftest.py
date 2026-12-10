@@ -27,7 +27,7 @@ def prices() -> dict[str, pd.DataFrame]:
 @pytest.fixture
 def item():
     def _make(**kw) -> FeedItem:
-        base = dict(id="X1", title="Headline", body="Body text.", source="Reuters", tickers=["TCS.NS"])
+        base = {"id": "X1", "title": "Headline", "body": "Body text.", "source": "Reuters", "tickers": ["TCS.NS"]}
         base.update(kw)
         return FeedItem(**base)
     return _make

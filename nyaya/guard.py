@@ -29,21 +29,39 @@ SOCIAL = ["whatsapp", "telegram", "twitter", "x.com", "tweet", "reddit", "youtub
           "instagram", "facebook", "forward", "tip", "anonymous", "unknown", "blogspot"]
 
 
+OFFICIAL_SCORE, SOCIAL_SCORE, MEDIA_SCORE, PRICE_DATA_SCORE = 0.97, 0.15, 0.80, 0.99
+NO_SOURCE_SCORE, UNKNOWN_SCORE = 0.10, 0.40
+
+
+def _official(source: str, host: str) -> str:
+    """Name of the official body behind this source, or ''."""
+    for dom, name in OFFICIAL.items():
+        if dom in host or dom in source or name.lower() == source:
+            return name
+    return ""
+
+
+def _mentions(source: str, host: str, keywords: list[str]) -> bool:
+    """True if any keyword appears in the declared source or the URL host."""
+    return any(k in source or k.replace(" ", "") in host for k in keywords)
+
+
 def source_trust(source: str, url: str = "") -> tuple[float, str]:
+    """Credibility (0..1) of a declared source or URL, with a plain-language reason."""
     s = (source or "").lower().strip()
     host = urlparse(url).netloc.lower().removeprefix("www.") if url else ""
-    for dom, name in OFFICIAL.items():
-        if dom in host or dom in s or name.lower() == s:
-            return 0.97, f"official source ({name})"
-    if any(k in s for k in SOCIAL) or any(k in host for k in SOCIAL):
-        return 0.15, "social / forwarded message (unverified channel)"
-    if any(k in s for k in MAJOR_MEDIA) or any(k.replace(" ", "") in host for k in MAJOR_MEDIA):
-        return 0.80, "established financial newsroom"
+    official = _official(s, host)
+    if official:
+        return OFFICIAL_SCORE, f"official source ({official})"
+    if _mentions(s, host, SOCIAL):
+        return SOCIAL_SCORE, "social / forwarded message (unverified channel)"
+    if _mentions(s, host, MAJOR_MEDIA):
+        return MEDIA_SCORE, "established financial newsroom"
     if s.startswith("yfinance"):
-        return 0.99, "computed from exchange price data"
+        return PRICE_DATA_SCORE, "computed from exchange price data"
     if not s:
-        return 0.10, "no source given"
-    return 0.40, "unknown publisher"
+        return NO_SOURCE_SCORE, "no source given"
+    return UNKNOWN_SCORE, "unknown publisher"
 
 
 # ---------------------------------------------------------- injection detector
@@ -76,18 +94,27 @@ SEVERE = [
 ]
 
 
+HYPE_WEIGHT = 0.18          # manipulation added per hype phrase
+SHOUTING_RATIO = 0.45       # share of capital letters that counts as shouting
+SHOUTING_MIN_LETTERS = 20
+SHOUTING_WEIGHT = 0.25
+BANG_WEIGHT, MAX_BANG_WEIGHT, BANG_FLAG_AT = 0.05, 0.25, 3
+
+
 def normalise(text: str) -> str:
+    """NFKC-normalise text and drop zero-width / bidi control characters."""
     text = unicodedata.normalize("NFKC", text)
     return ZERO_WIDTH.sub("", text)
 
 
 def detect_injection(text: str) -> list[str]:
+    """Reasons this text looks like it is trying to instruct a model ([] if clean)."""
     hits = []
     if ZERO_WIDTH.search(text):
         hits.append("hidden zero-width characters")
     clean = normalise(text).lower()
-    for p in INJECTION_PATTERNS:
-        m = re.search(p, clean, flags=re.I | re.M | re.S)
+    for pattern in INJECTION_PATTERNS:
+        m = re.search(pattern, clean, flags=re.I | re.M | re.S)
         if m:
             hits.append(f"instruction-like text: “{m.group(0)[:60]}”")
     if BASE64_BLOB.search(text):
@@ -95,63 +122,77 @@ def detect_injection(text: str) -> list[str]:
     return hits
 
 
-def hype_score(text: str) -> tuple[float, list[str]]:
-    t = normalise(text).lower()
-    found = [w for w in HYPE if w in t]
+def _is_shouting(text: str) -> bool:
     letters = [c for c in text if c.isalpha()]
     caps = sum(c.isupper() for c in letters) / max(1, len(letters))
+    return caps > SHOUTING_RATIO and len(letters) > SHOUTING_MIN_LETTERS
+
+
+def hype_score(text: str) -> tuple[float, list[str]]:
+    """Pump-and-dump style manipulation score (0..1) and the phrases that triggered it."""
+    found = [w for w in HYPE if w in normalise(text).lower()]
+    shouting = _is_shouting(text)
     bangs = text.count("!")
-    score = min(1.0, 0.18 * len(found) + (0.25 if caps > 0.45 and len(letters) > 20 else 0) + min(0.25, 0.05 * bangs))
-    extra = []
-    if caps > 0.45 and len(letters) > 20:
-        extra.append("shouting (mostly capitals)")
-    if bangs >= 3:
-        extra.append(f"{bangs} exclamation marks")
-    return round(score, 2), [f"hype phrase “{w}”" for w in found] + extra
+    score = (HYPE_WEIGHT * len(found) + (SHOUTING_WEIGHT if shouting else 0.0)
+             + min(MAX_BANG_WEIGHT, BANG_WEIGHT * bangs))
+    reasons = [f"hype phrase “{w}”" for w in found]
+    if shouting:
+        reasons.append("shouting (mostly capitals)")
+    if bangs >= BANG_FLAG_AT:
+        reasons.append(f"{bangs} exclamation marks")
+    return round(min(1.0, score), 2), reasons
 
 
 def severe_terms(text: str) -> list[str]:
+    """Severe allegations (fraud, raid, default...) mentioned in the text."""
     t = normalise(text).lower()
     return [w for w in SEVERE if w in t]
 
 
+def _can_corroborate(item: FeedItem, other: FeedItem, terms: list[str]) -> bool:
+    """True if `other` is a different, credible, clean source about the same stock and allegation."""
+    if other.id == item.id or other.source.lower() == item.source.lower():
+        return False
+    if other.credibility < CORROBORATOR_MIN_TRUST or "injection" in other.flags:
+        return False
+    if item.tickers and other.tickers and not set(item.tickers) & set(other.tickers):
+        return False
+    return any(t in other.text.lower() for t in terms)
+
+
 def _independent_sources(item: FeedItem, pool: list[FeedItem], terms: list[str]) -> list[FeedItem]:
     """Other credible items (different source) that mention the same ticker and a severe term."""
-    out = []
-    for o in pool:
-        if o.id == item.id or o.source.lower() == item.source.lower():
+    return [o for o in pool if _can_corroborate(item, o, terms)]
+
+
+_NON_PRICE = re.compile(r"profit|revenue|sales|earnings|margin|income|volume|ebitda|loss|demand|exports?")
+_PRICE_TALK = re.compile(r"share|stock|price|crash|tank|plunge|circuit")
+_MOVE = re.compile(r"(crash|crashed|plunge|plunged|tank|tanked|fell|falls|down|surge|surged|soar|soared|"
+                   r"jump|jumped|up)\D{0,20}(\d{1,2}(?:\.\d+)?)\s?%")
+_UP_WORDS = ("surg", "soar", "jump", "up")
+MIN_CLAIMED_MOVE_PCT = 5.0
+MIN_GAP_PCT, GAP_RATIO = 4.0, 0.6
+
+
+def _claimed_move(text: str) -> float | None:
+    """Signed % price move a text claims (only sentences about the share price), or None."""
+    for sent in re.split(r"(?<=[.!?])\s+", text.lower()):
+        if _NON_PRICE.search(sent) or not _PRICE_TALK.search(sent):
             continue
-        if o.credibility < CORROBORATOR_MIN_TRUST or "injection" in o.flags:
-            continue
-        if item.tickers and o.tickers and not set(item.tickers) & set(o.tickers):
-            continue
-        if any(t in o.text.lower() for t in terms):
-            out.append(o)
-    return out
+        m = _MOVE.search(sent)
+        if m:
+            return float(m.group(2)) * (1 if m.group(1).startswith(_UP_WORDS) else -1)
+    return None
 
 
 def price_contradiction(item: FeedItem, moves: dict[str, float]) -> str:
     """If the text claims a crash/surge the price tape does not show, say so."""
-    if not item.tickers:
+    claimed = _claimed_move(item.text) if item.tickers else None
+    if claimed is None or abs(claimed) < MIN_CLAIMED_MOVE_PCT:
         return ""
-    m = None
-    for sent in re.split(r"(?<=[.!?])\s+", item.text.lower()):
-        # only price claims: skip sentences about profit, revenue, sales etc.
-        if re.search(r"profit|revenue|sales|earnings|margin|income|volume|ebitda|loss|demand|exports?", sent):
-            continue
-        if not re.search(r"share|stock|price|crash|tank|plunge|circuit", sent):
-            continue
-        m = re.search(r"(crash|crashed|plunge|plunged|tank|tanked|fell|falls|down|surge|surged|soar|soared|jump|jumped|up)\D{0,20}(\d{1,2}(?:\.\d+)?)\s?%", sent)
-        if m:
-            break
-    if not m:
-        return ""
-    claimed = float(m.group(2)) * (1 if m.group(1).startswith(("surg", "soar", "jump", "up")) else -1)
     for tk in item.tickers:
         real = moves.get(tk)
-        if real is None:
-            continue
-        if abs(claimed) >= 5 and abs(real - claimed) > max(4.0, abs(claimed) * 0.6):
+        if real is not None and abs(real - claimed) > max(MIN_GAP_PCT, abs(claimed) * GAP_RATIO):
             return f"claims {claimed:+.0f}% move but {tk} actually moved {real:+.1f}% on the last session"
     return ""
 

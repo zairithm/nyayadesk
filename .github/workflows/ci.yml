@@ -11,6 +11,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt pytest pytest-cov ruff
-      - run: ruff check .
-      - run: pytest --cov=nyaya --cov-report=term-missing --cov=ui --cov-fail-under=85
+      - run: pip install -r requirements.txt pytest pytest-cov ruff mypy pandas-stubs
+      - name: Lint (ruff, incl. complexity and docstring rules)
+        run: ruff check .
+      - name: Type-check (mypy)
+        run: mypy
+      - name: Tests with coverage gate
+        run: pytest --cov=nyaya --cov-report=term-missing --cov=ui --cov-fail-under=85

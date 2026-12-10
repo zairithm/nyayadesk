@@ -60,7 +60,8 @@ def test_load_news_parses_both_formats(monkeypatch):
         def __init__(self, *a):
             self.news = [{"content": {"title": "A", "summary": "s", "provider": {"displayName": "Reuters"},
                                       "canonicalUrl": {"url": "https://r.com"}, "pubDate": "2026-12-09T00:00Z"}},
-                         {"title": "B", "publisher": "Mint", "link": "https://m.com", "providerPublishTime": 1796860800},
+                         {"title": "B", "publisher": "Mint", "link": "https://m.com",
+                          "providerPublishTime": 1796860800},
                          {"content": {"summary": "no title"}}]
 
     monkeypatch.setattr(yfinance, "Ticker", Fake)

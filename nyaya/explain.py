@@ -38,6 +38,7 @@ def _reasons(v: Verdict, lean: str) -> str:
 
 
 def explain_en(v: Verdict) -> str:
+    """Markdown explanation of a verdict for a first-time investor, in English."""
     n = name_of(v.ticker)
     lean = "rise" if v.probability_up >= 0.5 else "fall"
     lines = [
@@ -54,6 +55,7 @@ def explain_en(v: Verdict) -> str:
 
 
 def explain_hi(v: Verdict) -> str:
+    """Plain-text explanation of a verdict in Hindi (also used for the voice read-out)."""
     n = name_of(v.ticker)
     s = (f"{n}: {ACTION_HI[v.action]}। अगले {v.horizon} ट्रेडिंग दिनों में शेयर के ऊपर बंद होने की संभावना "
          f"लगभग {v.probability_up * 100:.0f} प्रतिशत है। भरोसा: "
@@ -66,6 +68,7 @@ def explain_hi(v: Verdict) -> str:
 
 
 def llm_available() -> bool:
+    """True when a Gemini API key is configured."""
     return bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
 
 
