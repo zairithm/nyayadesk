@@ -1,0 +1,148 @@
+"""Market data: NSE prices and headlines through yfinance, with a labelled offline fallback."""
+from __future__ import annotations
+
+import hashlib
+import logging
+from datetime import UTC, datetime
+
+import numpy as np
+import pandas as pd
+
+from .models import FeedItem
+
+log = logging.getLogger("nyaya")
+
+UNIVERSE = {
+    "RELIANCE.NS": ("Reliance Industries", "Energy & Conglomerate"),
+    "HDFCBANK.NS": ("HDFC Bank", "Banks"),
+    "ICICIBANK.NS": ("ICICI Bank", "Banks"),
+    "INFY.NS": ("Infosys", "IT Services"),
+    "TCS.NS": ("Tata Consultancy Services", "IT Services"),
+    "DLF.NS": ("DLF", "Realty"),
+    "MARUTI.NS": ("Maruti Suzuki", "Auto"),
+    "BAJFINANCE.NS": ("Bajaj Finance", "NBFC"),
+}
+BENCHMARK = "^NSEI"
+
+# How each sector tends to react to macro events (sign and rough size). Used by the agents.
+MACRO_SENSITIVITY = {
+    "rate_hike": {"Banks": +0.3, "NBFC": -0.6, "Realty": -0.8, "Auto": -0.5, "IT Services": -0.1,
+                  "Energy & Conglomerate": -0.2},
+    "rate_cut": {"Banks": -0.1, "NBFC": +0.6, "Realty": +0.8, "Auto": +0.5, "IT Services": +0.1,
+                 "Energy & Conglomerate": +0.2},
+    "rupee_weak": {"IT Services": +0.5, "Auto": -0.2, "Energy & Conglomerate": -0.3},
+    "crude_up": {"Energy & Conglomerate": +0.2, "Auto": -0.4},
+}
+
+
+def name_of(t: str) -> str:
+    return UNIVERSE.get(t, (t, ""))[0]
+
+
+def sector_of(t: str) -> str:
+    return UNIVERSE.get(t, ("", "Other"))[1]
+
+
+def _simulated(ticker: str, days: int = 260) -> pd.DataFrame:
+    seed = int(hashlib.sha256(ticker.encode()).hexdigest()[:8], 16)
+    rng = np.random.default_rng(seed)
+    r = rng.normal(0.0004, 0.015, days)
+    close = 1000 * np.exp(np.cumsum(r))
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=days)
+    return pd.DataFrame({"Open": close, "High": close * 1.01, "Low": close * 0.99, "Close": close,
+                         "Volume": rng.integers(1e5, 1e6, days)}, index=idx)
+
+
+def load_prices(tickers: list[str], period: str = "1y") -> tuple[dict[str, pd.DataFrame], str]:
+    """Returns ({ticker: OHLCV}, note). Falls back to clearly labelled simulated data."""
+    out: dict[str, pd.DataFrame] = {}
+    note = "Live NSE end-of-day prices from Yahoo Finance (yfinance)."
+    try:
+        import yfinance as yf
+        raw = yf.download(tickers + [BENCHMARK], period=period, interval="1d", group_by="ticker",
+                          auto_adjust=True, progress=False, threads=False)
+        for t in tickers + [BENCHMARK]:
+            try:
+                df = raw[t].dropna(how="all")
+            except Exception:
+                df = pd.DataFrame()
+            if len(df) > 30:
+                out[t] = df
+    except Exception as e:  # network blocked, rate limit, etc.
+        note = f"yfinance unavailable ({type(e).__name__})."
+    for t in [t for t in tickers + [BENCHMARK] if t not in out]:
+        try:  # one retry per ticker (yfinance cache can be locked briefly)
+            import yfinance as yf
+            df = yf.Ticker(t).history(period=period, auto_adjust=True)
+            if len(df) > 30:
+                out[t] = df
+        except Exception as e:  # network or rate-limit: fall back below
+            log.warning("price retry failed for %s: %s", t, type(e).__name__)
+    missing = [t for t in tickers + [BENCHMARK] if t not in out]
+    if missing:
+        for t in missing:
+            out[t] = _simulated(t)
+        note += f" SIMULATED prices used for: {', '.join(missing)} (not real data)."
+    return out, note
+
+
+def price_stats(df: pd.DataFrame) -> dict:
+    c = df["Close"].astype(float)
+    r = c.pct_change().dropna()
+    sma50 = c.rolling(50).mean().iloc[-1]
+    sma200 = c.rolling(200).mean().iloc[-1] if len(c) >= 200 else c.mean()
+    peak = c.cummax()
+    return {
+        "last": float(c.iloc[-1]), "date": c.index[-1].strftime("%Y-%m-%d"),
+        "ret_1d": float(c.iloc[-1] / c.iloc[-2] - 1) * 100,
+        "ret_20d": float(c.iloc[-1] / c.iloc[-21] - 1) * 100 if len(c) > 21 else 0.0,
+        "ret_60d": float(c.iloc[-1] / c.iloc[-61] - 1) * 100 if len(c) > 61 else 0.0,
+        "vol_ann": float(r.tail(60).std() * np.sqrt(252) * 100),
+        "vol_daily": float(r.tail(60).std()),
+        "sma50": float(sma50), "sma200": float(sma200),
+        "dd_from_high": float(c.iloc[-1] / peak.iloc[-1] - 1) * 100,
+    }
+
+
+def price_evidence(ticker: str, df: pd.DataFrame, bench: pd.DataFrame | None, simulated: bool) -> FeedItem:
+    s = price_stats(df)
+    rel = ""
+    if bench is not None and len(bench) > 21:
+        b20 = float(bench["Close"].iloc[-1] / bench["Close"].iloc[-21] - 1) * 100
+        rel = f" NIFTY 50 20-day return {b20:+.2f}%; relative strength {s['ret_20d'] - b20:+.2f} pts."
+    trend = "above" if s["last"] > s["sma50"] else "below"
+    long_trend = "above" if s["sma50"] > s["sma200"] else "below"
+    body = (f"Close ₹{s['last']:,.2f} on {s['date']}. 1-day return {s['ret_1d']:+.2f}%. "
+            f"20-day return {s['ret_20d']:+.2f}%. 60-day return {s['ret_60d']:+.2f}%. "
+            f"Price is {trend} its 50-day average (₹{s['sma50']:,.2f}); 50-day average is {long_trend} "
+            f"the 200-day average (₹{s['sma200']:,.2f}). Annualised volatility {s['vol_ann']:.1f}%. "
+            f"Distance from 1-year high {s['dd_from_high']:+.1f}%.{rel}")
+    src = "yfinance OHLCV (NSE)" if not simulated else "yfinance-SIMULATED (offline fallback)"
+    return FeedItem(id=f"PX-{ticker.split('.')[0]}", title=f"{name_of(ticker)} price tape", body=body,
+                    source=src, url=f"https://finance.yahoo.com/quote/{ticker}",
+                    published=s["date"], tickers=[ticker], origin="price")
+
+
+def load_news(ticker: str, limit: int = 6) -> list[FeedItem]:
+    """Real headlines for a ticker from yfinance. Empty list if unavailable."""
+    items: list[FeedItem] = []
+    try:
+        import yfinance as yf
+        news = yf.Ticker(ticker).news or []
+    except Exception:
+        return items
+    for i, n in enumerate(news[:limit]):
+        c = n.get("content", n)
+        title = c.get("title") or n.get("title") or ""
+        summary = c.get("summary") or c.get("description") or ""
+        prov = (c.get("provider") or {}).get("displayName") or n.get("publisher") or "Yahoo Finance"
+        url = ((c.get("canonicalUrl") or {}).get("url") or (c.get("clickThroughUrl") or {}).get("url")
+               or n.get("link") or "")
+        pub = c.get("pubDate") or ""
+        if not pub and n.get("providerPublishTime"):
+            pub = datetime.fromtimestamp(n["providerPublishTime"], tz=UTC).strftime("%Y-%m-%d")
+        if not title:
+            continue
+        items.append(FeedItem(id=f"NW-{ticker.split('.')[0]}-{i+1}", title=title, body=summary[:600],
+                              source=prov, url=url, published=pub[:10], tickers=[ticker], origin="live"))
+    return items

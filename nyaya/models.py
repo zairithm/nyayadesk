@@ -1,0 +1,70 @@
+"""Core data types shared by every part of the desk."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class FeedItem:
+    """One piece of incoming information (news, filing, social post, price fact)."""
+    id: str
+    title: str
+    body: str
+    source: str               # publisher / domain / channel, as declared
+    url: str = ""
+    published: str = ""
+    tickers: list[str] = field(default_factory=list)   # tickers it talks about ("" = market-wide)
+    origin: str = "live"      # live | judge | attack | price
+    # filled by the guard
+    credibility: float = 0.0
+    manipulation: float = 0.0
+    verdict: str = "pending"  # admitted | quarantined
+    flags: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return f"{self.title}. {self.body}".strip()
+
+    @property
+    def weight(self) -> float:
+        """How much this item may move a forecast (0 when quarantined)."""
+        if self.verdict != "admitted":
+            return 0.0
+        return round(self.credibility * (1.0 - self.manipulation), 3)
+
+
+@dataclass
+class Claim:
+    """An argument made by an agent. It must quote a passage from an evidence item."""
+    agent: str
+    stance: int               # +1 bullish, -1 bearish, 0 neutral
+    text: str
+    evidence_id: str
+    quote: str
+    strength: float           # 0..1, before evidence weight
+    status: str = "pending"   # sustained | struck
+    ruling: str = ""
+
+    @property
+    def score(self) -> float:
+        return self.stance * self.strength
+
+
+@dataclass
+class Verdict:
+    ticker: str
+    probability_up: float     # P(close in `horizon` trading days > last close)
+    horizon: int
+    expected_move_pct: float
+    band_low_pct: float
+    band_high_pct: float
+    confidence: str
+    action: str               # BUY | HOLD | AVOID
+    claims: list[Claim]
+    admitted: list[FeedItem]
+    quarantined: list[FeedItem]
+    change_my_mind: list[str]
+    drivers: list[str]
+    last_close: float | None = None
+    data_note: str = ""

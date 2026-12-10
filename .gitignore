@@ -1,0 +1,8 @@
+__pycache__/
+.streamlit/secrets.toml
+.env
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+.claude/
