@@ -82,7 +82,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Optional narrator: set `GEMINI_API_KEY` (env var or `.streamlit/secrets.toml`). Without it the app runs fully, using built-in English and Hindi templates.
+Optional narrator: set `GEMINI_API_KEY` (env var or `.streamlit/secrets.toml`; see `.env.example`). Without it the app runs fully, using built-in English and Hindi templates.
 
 ### Deploy to Google Cloud Run
 
@@ -124,6 +124,8 @@ GitHub Actions runs lint, type-check and tests (with an 85% coverage gate) on ev
 - One renderer per tab (`ui/views.py`, `ui/attack_lab.py`); `app.py` only wires settings → cached data → pipeline → views.
 
 ## Project layout
+
+Full design notes, data flow and a requirement-to-code traceability table: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Contributor guide: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```
 app.py              entry point: sidebar → cached data → pipeline → views
