@@ -66,3 +66,16 @@ def test_load_news_parses_both_formats(monkeypatch):
     monkeypatch.setattr(yfinance, "Ticker", Fake)
     items = market.load_news("TCS.NS")
     assert [i.title for i in items] == ["A", "B"] and items[0].source == "Reuters"
+
+
+def test_load_news_many_keeps_order_and_survives_failures(monkeypatch):
+    from nyaya.models import FeedItem
+
+    def fake(t, limit=5):
+        if t == "BAD.NS":
+            raise RuntimeError("boom")
+        return [FeedItem(id=f"N-{t}", title=t, body="", source="Reuters", tickers=[t])]
+
+    monkeypatch.setattr(market, "load_news", fake)
+    out = market.load_news_many(["A.NS", "BAD.NS", "B.NS"])
+    assert [i.title for i in out] == ["A.NS", "B.NS"]

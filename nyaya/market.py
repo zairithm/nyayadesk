@@ -146,3 +146,21 @@ def load_news(ticker: str, limit: int = 6) -> list[FeedItem]:
         items.append(FeedItem(id=f"NW-{ticker.split('.')[0]}-{i+1}", title=title, body=summary[:600],
                               source=prov, url=url, published=pub[:10], tickers=[ticker], origin="live"))
     return items
+
+
+def load_news_many(tickers: list[str], limit: int = 5, timeout: float = 20.0) -> list[FeedItem]:
+    """Fetch headlines for many tickers in parallel; a slow or failing ticker never blocks the rest."""
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as FutureTimeout
+
+    out: list[FeedItem] = []
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(tickers)))) as pool:
+        futures = {t: pool.submit(load_news, t, limit) for t in tickers}
+        for t, fut in futures.items():  # keep watchlist order for reproducible IDs
+            try:
+                out.extend(fut.result(timeout=timeout))
+            except FutureTimeout:
+                log.warning("news fetch timed out for %s", t)
+            except Exception as e:  # noqa: BLE001 - one bad ticker must not break the desk
+                log.warning("news fetch failed for %s: %s", t, type(e).__name__)
+    return out

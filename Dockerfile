@@ -12,6 +12,7 @@ RUN pip install -r requirements.txt
 
 COPY app.py ./
 COPY nyaya ./nyaya
+COPY ui ./ui
 COPY .streamlit ./.streamlit
 
 # run as a non-root user

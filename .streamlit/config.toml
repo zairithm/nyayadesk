@@ -1,6 +1,9 @@
 [theme]
-base = "dark"
-primaryColor = "#e0a526"
+base = "light"
+primaryColor = "#16141f"
+backgroundColor = "#fbf9ff"
+secondaryBackgroundColor = "#f1ecfb"
+textColor = "#16141f"
 
 [server]
 enableXsrfProtection = true

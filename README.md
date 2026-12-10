@@ -93,7 +93,7 @@ The `Dockerfile` serves Streamlit on `$PORT` (8080) as a non-root user.
 ## Testing
 
 ```bash
-pytest --cov=nyaya          # 41 tests, ~95% coverage, fully offline (no network needed)
+pytest --cov=nyaya --cov=ui # 48 tests incl. headless UI tests (Streamlit AppTest), ~95% coverage, offline
 ruff check .                # lint plus security rules (bandit "S" set)
 ```
 
@@ -104,7 +104,18 @@ The tests cover:
 - the risk limits and kill-switch;
 - input validation and the narrator's number check.
 
+- the UI end to end with Streamlit `AppTest`: all tabs render, "Fire all attacks" scores 6/6, a judge-typed injection is quarantined, a `javascript:` URL is rejected, high-contrast and Hindi modes work, and the kill-switch fires.
+
 GitHub Actions runs lint and tests on every push (`.github/workflows/ci.yml`).
+
+## Project layout
+
+```
+app.py              entry point: sidebar → cached data → pipeline → views
+nyaya/              engine (no Streamlit): guard, court, market, portfolio, explain, validation, pipeline
+ui/                 theme (WCAG-AA palette), accessible components, one view per tab
+tests/              unit + UI tests, all offline
+```
 
 ## Security
 
@@ -122,15 +133,17 @@ GitHub Actions runs lint and tests on every push (`.github/workflows/ci.yml`).
 
 - Prices are cached for 1 hour and news for 30 minutes (`st.cache_data`). A full desk run is memoised on (watchlist, extra items, horizon), so the Attack Lab before/after comparison costs no extra network calls.
 - Each feed item is screened once per run. The pipeline (`nyaya/pipeline.py`) is pure and has no Streamlit dependency.
+- Headlines for all tickers are fetched in parallel (thread pool with per-ticker timeouts), so one slow source never blocks the desk.
 
 ## Accessibility
 
+- Text colours meet WCAG 2.1 AA contrast (body text 16.9:1, accents ≥5.9:1), and a **high-contrast mode** is available in the sidebar.
+- Each chart has a "show data as a table" toggle for screen-reader users. Focus outlines are visible, reduced-motion is respected, and the layout is responsive.
 - Status is never shown by colour alone. Every claim says SUSTAINED/STRUCK with ✅/❌, and every bar shows its % and action as text.
 - Every chart has a plain-text summary caption.
 - Debate bubbles and evidence cards use `role="article"` with `aria-label`s. The voice button has an `aria-label`.
 - Every control has a label and help text.
 - Verdicts can be read aloud (Web Speech API) and are available in Hindi.
-- A dark theme keeps high-contrast accents.
 
 ## Data sources
 

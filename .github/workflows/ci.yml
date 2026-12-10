@@ -13,4 +13,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest pytest-cov ruff
       - run: ruff check .
-      - run: pytest --cov=nyaya --cov-report=term-missing --cov-fail-under=85
+      - run: pytest --cov=nyaya --cov-report=term-missing --cov=ui --cov-fail-under=85
